@@ -88,3 +88,14 @@ describe("catalogue coverage", () => {
         }
     });
 });
+
+test.each([
+    ["Léon", "Leon"],
+    ["Spider-Man: No Way Home", "Spider Man No Way Home"],
+    ["Schindler's List", "Schindlers List"],
+    ["Чужой", "Чужой"],
+    ["ガメラ", "ガメラ"],
+])("searches %s as %s", (title, expected) => {
+    const url = buildSearchLinks({ ...info, title }, [{ urlTemplate: "https://x.to/${name}" }]).at(-1).url;
+    expect(decodeURIComponent(url)).toBe(`https://x.to/${expected}`);
+});

@@ -1,4 +1,4 @@
-import { expandTemplate, isSafeUrl } from "./urls.js";
+import { expandTemplate, isHttpUrl, isSafeUrl } from "./urls.js";
 
 /**
  * Built-in search shortlinks.
@@ -44,16 +44,27 @@ export const SEARCH_SITES = [
 ];
 
 /**
+ * A title the way release names spell it: Latin accents dropped, apostrophes
+ * removed, other punctuation as spaces. Other scripts are kept, since stripping
+ * them would leave nothing to search for.
+ */
+function searchableTitle(title) {
+    return String(title ?? "")
+        .normalize("NFD")
+        .replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1")
+        .normalize("NFC")
+        .replace(/['’‘`]/g, "")
+        .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+        .trim();
+}
+
+/**
  * Build the full link list for a title: the built-in sites followed by the
  * user's own templates. Anything that does not expand to a safe URL is dropped
  * rather than rendered.
  */
 export function buildSearchLinks(info, customUrls = []) {
-    const encodedTitle = encodeURIComponent(
-        String(info?.title ?? "")
-            .replace(/[^0-9a-z ]/gi, "")
-            .trim(),
-    );
+    const encodedTitle = encodeURIComponent(searchableTitle(info?.title));
     const vars = { name: encodedTitle, year: info?.year ?? "", imdbID: info?.imdbID ?? "" };
 
     const links = [];
@@ -70,7 +81,7 @@ export function buildSearchLinks(info, customUrls = []) {
         if (!isSafeUrl(url)) continue;
 
         const link = { label: hostLabel(url), url };
-        if (isSafeUrl(entry.iconUrl)) link.iconUrl = entry.iconUrl;
+        if (isHttpUrl(entry.iconUrl)) link.iconUrl = entry.iconUrl;
         links.push(link);
     }
 

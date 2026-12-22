@@ -13,19 +13,35 @@ import "./diagnostics.js";
  */
 const inFlight = new Map();
 
-function fetchFor(type, imdbID, season, episodeCount) {
-    if (type === MESSAGE_TYPES.SERIES) return fetchSeriesTorrents(imdbID);
+function fetchFor(type, imdbID, season, episodeCount, onFailure) {
+    if (type === MESSAGE_TYPES.SERIES) return fetchSeriesTorrents(imdbID, { onFailure });
     if (type === MESSAGE_TYPES.SEASON) return fetchSeasonPacks(imdbID, season, { episodeCount });
-    return fetchMovieTorrents(imdbID);
+    return fetchMovieTorrents(imdbID, { onFailure });
+}
+
+/**
+ * Fetch and cache. An empty result while a source was down proves nothing, so
+ * it is never cached, and it must not replace results we already have.
+ */
+async function fetchAndCache(type, imdbID, key, season, episodeCount) {
+    let sourceFailed = false;
+    const data = await fetchFor(type, imdbID, season, episodeCount, () => {
+        sourceFailed = true;
+    });
+
+    if (data.length === 0 && sourceFailed) {
+        const previous = await readCache(key);
+        if (previous?.data.length > 0) throw new Error("a torrent source is unavailable");
+        return { data, fetchedAt: Date.now() };
+    }
+    return writeCache(key, data);
 }
 
 function revalidate(type, imdbID, key, season, episodeCount) {
     const existing = inFlight.get(key);
     if (existing) return existing;
 
-    const promise = fetchFor(type, imdbID, season, episodeCount)
-        .then((data) => writeCache(key, data))
-        .finally(() => inFlight.delete(key));
+    const promise = fetchAndCache(type, imdbID, key, season, episodeCount).finally(() => inFlight.delete(key));
 
     inFlight.set(key, promise);
     return promise;
@@ -47,7 +63,11 @@ async function handle(request) {
         throw new Error("Season lookups require an integer season");
     }
 
-    const key = type === MESSAGE_TYPES.SEASON ? cacheKey(type, `${imdbID}:${season}`) : cacheKey(type, imdbID);
+    // Pack sizes are computed from the episode count, so it is part of the key.
+    const key =
+        type === MESSAGE_TYPES.SEASON
+            ? cacheKey(type, `${imdbID}:${season}:${episodeCount ?? 0}`)
+            : cacheKey(type, imdbID);
 
     // Explicit refresh: the caller is already showing stale data and is willing
     // to wait for the network.

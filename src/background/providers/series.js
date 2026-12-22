@@ -8,8 +8,11 @@ import logger from "../../shared/logger.js";
  * EZTV returns a whole show in a few paged requests, but it is blocked outright
  * in some countries (HTTP 451) and misses some shows. Torrentio needs one
  * request per episode, so it is only consulted when EZTV fails or has nothing.
+ *
+ * `onFailure` is called for each source that fails, so the caller can tell
+ * "nothing exists" from "nothing found while a source was down".
  */
-export async function fetchSeriesTorrents(imdbID, { sources } = {}) {
+export async function fetchSeriesTorrents(imdbID, { sources, onFailure } = {}) {
     const providers = sources ?? [
         ["eztv", fromEztv],
         ["torrentio", fromTorrentio],
@@ -25,6 +28,7 @@ export async function fetchSeriesTorrents(imdbID, { sources } = {}) {
         } catch (error) {
             logger.debug(`${name} failed for ${imdbID}`, error);
             failures.push(`${name}: ${error.message}`);
+            onFailure?.(error);
         }
     }
 

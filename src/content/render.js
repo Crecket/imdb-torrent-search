@@ -231,6 +231,8 @@ export function renderMovieTable(allTorrents, { magnetIcon, perQuality = MOVIE_P
     return table;
 }
 
+const MAX_SEASON = 99;
+
 /**
  * Every season the picker should offer.
  *
@@ -245,8 +247,10 @@ export function renderMovieTable(allTorrents, { magnetIcon, perQuality = MOVIE_P
 export function seasonOptions(grouped, extraSeason) {
     const byNumber = new Map(grouped.map((entry) => [entry.season, entry]));
 
+    // Gaps are only filled up to MAX_SEASON: shows numbered by year would
+    // otherwise add two thousand empty options.
     const highest = Math.max(
-        ...[...byNumber.keys()].filter((n) => Number.isFinite(n)),
+        ...[...byNumber.keys()].filter((n) => n <= MAX_SEASON),
         Number.isFinite(extraSeason) ? extraSeason : 0,
         0,
     );
@@ -260,6 +264,7 @@ export function seasonOptions(grouped, extraSeason) {
     // Keep any oddity the loop would drop, e.g. a season 0 of specials.
     for (const entry of grouped) {
         if (entry.season < 1) options.unshift(entry);
+        if (entry.season > MAX_SEASON) options.push(entry);
     }
 
     return options;
@@ -313,7 +318,7 @@ export function renderSeriesTable(torrents, { magnetIcon, defaultSeason, extraSe
         attrs: {
             type: "number",
             min: "1",
-            max: "99",
+            max: String(MAX_SEASON),
             step: "1",
             placeholder: "#",
             "aria-label": "Check another season",
@@ -325,7 +330,7 @@ export function renderSeriesTable(torrents, { magnetIcon, defaultSeason, extraSe
     jump.addEventListener("submit", (event) => {
         event.preventDefault();
         const wanted = Number(jumpInput.value);
-        if (!Number.isInteger(wanted) || wanted < 1 || wanted > 99) return;
+        if (!Number.isInteger(wanted) || wanted < 1 || wanted > MAX_SEASON) return;
 
         if (!seasons.some((entry) => entry.season === wanted)) {
             seasons.push({ season: wanted, episodes: [] });
@@ -432,6 +437,11 @@ export function renderSeasonPacks(packs, { magnetIcon, season, state = "ready" }
         return box;
     }
 
+    if (state === "error") {
+        box.append(el("span", { className: "its-packs-note", text: "Could not load season packs." }));
+        return box;
+    }
+
     const usable = limitPerQuality(packs ?? [], 1);
     if (usable.length === 0) {
         box.append(el("span", { className: "its-packs-note", text: "No season packs found." }));
@@ -464,7 +474,8 @@ export function renderLinks(sites) {
         });
 
         if (isSafeImageUrl(site.iconUrl)) {
-            anchor.append(el("img", { attrs: { src: site.iconUrl, alt: "" } }));
+            // A custom icon can be on any host; do not tell it which title is open.
+            anchor.append(el("img", { attrs: { referrerpolicy: "no-referrer", src: site.iconUrl, alt: "" } }));
         }
         anchor.append(el("span", { text: site.label ?? site.url }));
 

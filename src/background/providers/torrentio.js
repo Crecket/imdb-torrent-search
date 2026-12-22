@@ -13,18 +13,18 @@ export const TORRENTIO_BASE = "https://torrentio.strem.fun";
 
 const QUALITY_RANK = { "2160p": 5, "1440p": 4, "1080p": 3, "720p": 2, "480p": 1, "360p": 0, unknown: -1 };
 
-const QUALITY = /\b(2160p|1440p|1080p|720p|480p|360p|4k|uhd)\b/i;
+// An explicit resolution wins: "UHD BDRip 1080p" is a 1080p file.
+const RESOLUTION = /\b(2160p|1440p|1080p|720p|480p|360p)\b/i;
+const ULTRA_HD = /\b(4k|uhd)\b/i;
 
 const SIZE_UNITS = { KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
 
 function readQuality(text) {
-    const match = QUALITY.exec(text ?? "");
-    if (!match) return null;
-    const raw = match[1].toLowerCase();
+    const match = RESOLUTION.exec(text ?? "");
+    if (match) return match[1].toLowerCase();
     // Torrentio labels 4K/UHD releases inconsistently; normalise to 2160p so
     // they sort and display alongside everything else.
-    if (raw === "4k" || raw === "uhd") return "2160p";
-    return raw;
+    return ULTRA_HD.test(text ?? "") ? "2160p" : null;
 }
 
 function toBytes(size) {
@@ -89,6 +89,16 @@ export function countEpisodes(name) {
     return total >= 2 && total <= 200 ? total : null;
 }
 
+const SEASON_RANGE = /\b(?:S|Seasons?\s*)(\d{1,2})\s*(?:-|–|~|to)\s*(?:S|Season\s*)?(\d{1,2})\b/i;
+const SINGLE_SEASON = /\bS\d{1,2}\b|\bSeason\s*\d{1,2}\b/i;
+
+/** True when a pack covers several seasons ("S01-S08", or "Complete" naming no season). */
+export function isMultiSeasonPack(name) {
+    const range = SEASON_RANGE.exec(name ?? "");
+    if (range) return Number(range[2]) > Number(range[1]);
+    return /\bComplete\b/i.test(name ?? "") && !SINGLE_SEASON.test(name);
+}
+
 /**
  * Give a pack a size describing the download rather than one episode.
  *
@@ -101,7 +111,10 @@ export function countEpisodes(name) {
 function withPackSize(pack, episodeCount) {
     if (!pack.sizeIsPerFile) return pack;
 
-    const episodes = countEpisodes(pack.title) ?? (episodeCount > 1 ? episodeCount : null);
+    // One season's episode count says nothing about an eight-season download.
+    const episodes = isMultiSeasonPack(pack.title)
+        ? null
+        : (countEpisodes(pack.title) ?? (episodeCount > 1 ? episodeCount : null));
     if (!episodes || pack.sizeBytes <= 0) {
         return { ...pack, size: pack.size ? `${pack.size}/ep` : "" };
     }
@@ -118,7 +131,7 @@ function withPackSize(pack, episodeCount) {
     };
 }
 
-const EPISODE_MARKER = /S\d{1,2}\s*E\d{1,3}|\b\d{1,2}x\d{2}\b/i;
+const EPISODE_MARKER = /S\d{1,2}[\s.]*EP?\d{1,3}|\bSeason\s*\d{1,2}\W*Episode\s*\d{1,3}\b|\b\d{1,2}x\d{2}\b/i;
 const SEASON_MARKER = /\bS\d{1,2}(?:\s*-\s*S?\d{1,2})?\b|\bSeason\s*\d{1,2}\b|\bComplete\b/i;
 
 /**

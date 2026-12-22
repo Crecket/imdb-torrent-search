@@ -24,6 +24,8 @@ const logoIcon = chrome.runtime.getURL("img/logo-16x16.png");
 
 let currentPath = null;
 let isOpen = false;
+/** The viewer's own open/close choice for this page; null until they make one. */
+let openChoice = null;
 let settings = null;
 
 function findTitleNode() {
@@ -52,6 +54,7 @@ function sections(panel) {
     if (!panel.querySelector(".its-results")) {
         const links = document.createElement("div");
         const status = document.createElement("div");
+        status.setAttribute("role", "status");
         const results = document.createElement("div");
         results.className = "its-results";
         panel.replaceChildren(links, status, results);
@@ -60,9 +63,9 @@ function sections(panel) {
     return { links, status, results };
 }
 
-function buildTable(type, torrents, defaultSeason) {
+function buildTable(type, torrents, season) {
     return type === MESSAGE_TYPES.SERIES
-        ? renderSeriesTable(torrents, { magnetIcon, defaultSeason })
+        ? renderSeriesTable(torrents, { magnetIcon, defaultSeason: season, extraSeason: season })
         : renderMovieTable(torrents, { magnetIcon });
 }
 
@@ -107,7 +110,7 @@ function wireSeasonPacks(panel, imdbID, torrents) {
             logger.error(error);
             if (token !== requestToken || !panel.isConnected) return;
             try {
-                show(renderSeasonPacks([], { magnetIcon, season }));
+                show(renderSeasonPacks([], { magnetIcon, season, state: "error" }));
             } catch (renderError) {
                 logger.error(renderError);
             }
@@ -125,27 +128,37 @@ function selectedSeason(panel) {
     return select ? Number(select.value) : undefined;
 }
 
+function showLinks(slot, info) {
+    if (!settings.displayLinks) {
+        slot.replaceChildren();
+        return;
+    }
+    slot.replaceChildren(
+        renderLinks(
+            buildSearchLinks(info, settings.customUrls).map((link) => ({
+                ...link,
+                iconUrl: link.iconUrl ?? (link.icon ? chrome.runtime.getURL(link.icon) : undefined),
+            })),
+        ),
+    );
+}
+
 async function loadResults(imdbID) {
-    const info = { ...readPageInfo(document), imdbID };
+    const info = { ...readPageInfo(document, imdbID), imdbID };
     logger.debug("page info", info);
 
     const panel = document.getElementById(PANEL_ID);
     if (!panel) return;
 
-    const slots = sections(panel);
-
-    if (settings.displayLinks) {
-        slots.links.replaceChildren(
-            renderLinks(
-                buildSearchLinks(info, settings.customUrls).map((link) => ({
-                    ...link,
-                    iconUrl: link.iconUrl ?? (link.icon ? chrome.runtime.getURL(link.icon) : undefined),
-                })),
-            ),
-        );
-    } else {
-        slots.links.replaceChildren();
+    // An updated or reloaded extension leaves this script running in open tabs
+    // with every chrome.* call throwing.
+    if (!chrome.runtime?.id) {
+        panel.replaceChildren(renderMessage("The extension was updated. Reload this page to use it."));
+        return;
     }
+
+    const slots = sections(panel);
+    showLinks(slots.links, info);
 
     const type = info.type === "series" ? MESSAGE_TYPES.SERIES : MESSAGE_TYPES.MOVIE;
 
@@ -184,7 +197,9 @@ async function loadResults(imdbID) {
         const fresh = await sendMessage({ type, imdbID, revalidate: true });
         if (document.getElementById(PANEL_ID) !== panel) return;
 
+        const hadFocus = document.activeElement?.matches(".its-season-select") ?? false;
         slots.results.replaceChildren(buildTable(type, fresh.data, selectedSeason(panel)));
+        if (hadFocus) slots.results.querySelector(".its-season-select")?.focus({ preventScroll: true });
         if (type === MESSAGE_TYPES.SERIES) wireSeasonPacks(slots.results, imdbID, fresh.data);
         slots.status.replaceChildren(renderStatus("Updated just now.", "fresh"));
     } catch (error) {
@@ -213,10 +228,14 @@ function toggle(imdbID) {
 }
 
 function mount(imdbID) {
-    if (document.getElementById(ICON_ID)) return true;
+    if (document.getElementById(ICON_ID) && document.getElementById(PANEL_ID)) return true;
 
     const titleNode = findTitleNode();
     if (!titleNode) return false;
+
+    // IMDb can re-render the title and take the icon, the panel or both with
+    // it. Start clean so the two never get out of step.
+    teardown();
 
     // A real button, not a clickable <img>: the icon-only version could not be
     // reached or activated from the keyboard and announced nothing to a
@@ -234,7 +253,10 @@ function mount(imdbID) {
     icon.alt = "";
     button.append(icon);
 
-    button.addEventListener("click", () => toggle(imdbID));
+    button.addEventListener("click", () => {
+        toggle(imdbID);
+        openChoice = isOpen;
+    });
     titleNode.append(button);
 
     const panel = document.createElement("div");
@@ -243,7 +265,7 @@ function mount(imdbID) {
     panel.setAttribute("aria-label", "Torrent results");
     (titleNode.parentElement ?? titleNode).append(panel);
 
-    if (settings.autoShow) toggle(imdbID);
+    if (openChoice ?? settings.autoShow) toggle(imdbID);
     return true;
 }
 
@@ -257,6 +279,7 @@ function syncToPage() {
 
     if (location.pathname !== currentPath) {
         currentPath = location.pathname;
+        openChoice = null;
         teardown();
     }
 
@@ -297,10 +320,11 @@ async function init() {
         getSettings()
             .then((next) => {
                 settings = next;
-                // Re-render only if the panel is open and something visible changed.
+                // Only the links depend on settings; leave the results alone.
                 const imdbID = readImdbId(location.pathname);
                 if (isOpen && imdbID && ("displayLinks" in changes || "customUrls" in changes)) {
-                    loadResults(imdbID).catch(logger.error);
+                    const panel = document.getElementById(PANEL_ID);
+                    if (panel) showLinks(sections(panel).links, { ...readPageInfo(document, imdbID), imdbID });
                 }
             })
             .catch(logger.error);

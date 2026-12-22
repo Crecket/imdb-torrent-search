@@ -39,10 +39,36 @@ export async function readCache(key, storage) {
     }
 }
 
+async function cacheEntries(area) {
+    const all = await area.get(null);
+    return Object.entries(all ?? {})
+        .filter(([key]) => key.startsWith(PREFIX))
+        .sort((a, b) => (a[1]?.fetchedAt ?? 0) - (b[1]?.fetchedAt ?? 0));
+}
+
+/**
+ * Store an entry, dropping the oldest half of the cache and retrying while the
+ * write is refused. A few huge series fill the 10MB quota long before
+ * MAX_ENTRIES is reached, and settings share that quota: without this, one full
+ * cache blocks every later write, settings included.
+ */
+async function setMakingRoom(key, entry, area) {
+    for (;;) {
+        try {
+            await area.set({ [key]: entry });
+            return;
+        } catch (error) {
+            const others = (await cacheEntries(area)).filter(([other]) => other !== key);
+            if (others.length === 0) throw error;
+            await area.remove(others.slice(0, Math.ceil(others.length / 2)).map(([other]) => other));
+        }
+    }
+}
+
 export async function writeCache(key, data, storage) {
     const entry = { data, fetchedAt: Date.now() };
     try {
-        await storageArea(storage).set({ [key]: entry });
+        await setMakingRoom(key, entry, storageArea(storage));
         await evict(storage);
     } catch {
         // Quota exhaustion and similar are non-fatal: the caller already has
@@ -56,11 +82,9 @@ export async function writeCache(key, data, storage) {
 export async function evict(storage) {
     const area = storageArea(storage);
     try {
-        const all = await area.get(null);
-        const entries = Object.entries(all ?? {}).filter(([key]) => key.startsWith(PREFIX));
+        const entries = await cacheEntries(area);
         if (entries.length <= MAX_ENTRIES) return 0;
 
-        entries.sort((a, b) => (a[1]?.fetchedAt ?? 0) - (b[1]?.fetchedAt ?? 0));
         const doomed = entries.slice(0, entries.length - MAX_ENTRIES).map(([key]) => key);
         await area.remove(doomed);
         return doomed.length;

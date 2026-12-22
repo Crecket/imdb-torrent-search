@@ -80,3 +80,24 @@ describe("readPageInfo", () => {
         expect(readPageInfo(doc)).toEqual({ title: "", year: "", type: "movie" });
     });
 });
+
+describe("JSON-LD details", () => {
+    const page = (entry) => {
+        const doc = document.implementation.createHTMLDocument("");
+        const node = doc.createElement("script");
+        node.type = "application/ld+json";
+        node.textContent = JSON.stringify(entry);
+        doc.body.append(node);
+        return doc;
+    };
+
+    test("decodes HTML entities in the title", () => {
+        expect(readPageInfo(page({ name: "Schindler&apos;s List" })).title).toBe("Schindler's List");
+    });
+
+    test("ignores a block describing another title", () => {
+        const doc = page({ name: "Old", url: "https://www.imdb.com/title/tt0000001/" });
+        expect(readPageInfo(doc, "tt0000001").title).toBe("Old");
+        expect(readPageInfo(doc, "tt0000002").title).toBe("");
+    });
+});

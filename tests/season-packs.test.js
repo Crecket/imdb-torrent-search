@@ -1,5 +1,5 @@
 import { jest } from "@jest/globals";
-import { isSeasonPack, fetchSeasonPacks } from "../src/background/providers/torrentio.js";
+import { isMultiSeasonPack, isSeasonPack, fetchSeasonPacks } from "../src/background/providers/torrentio.js";
 
 describe("isSeasonPack", () => {
     test.each([
@@ -126,4 +126,23 @@ describe("season pack sizes", () => {
         expect(result.size).toBe("60 GB");
         expect(result.sizeBytes).toBe(60 * 1024 ** 3);
     });
+});
+
+test.each(["Show S01.E01 1080p", "Show Season 1 Episode 3 720p", "Show S01EP02"])("%s is an episode", (name) => {
+    expect(isSeasonPack(name)).toBe(false);
+});
+
+test.each([
+    ["Show Season 1-8 S01-S08 2160p", true],
+    ["Show Complete Series 1080p", true],
+    ["Show S01 Complete 1080p", false],
+    ["Show S02 1080p", false],
+])("%s spans several seasons: %s", (name, expected) => {
+    expect(isMultiSeasonPack(name)).toBe(expected);
+});
+
+test("a multi-season pack is never sized as one season", async () => {
+    const streams = [{ title: "Show S01-S08 1080p\nShow.S01E01.mkv\n💾 2 GB", infoHash: "a".repeat(40) }];
+    const [pack] = await fetchSeasonPacks("tt1", 1, { fetchJsonImpl: async () => ({ streams }), episodeCount: 10 });
+    expect(pack.size).toBe("2 GB/ep");
 });

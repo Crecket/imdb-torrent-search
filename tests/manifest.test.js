@@ -5,6 +5,7 @@ import path from "node:path";
 const extensionDir = fileURLToPath(new URL("../extension/", import.meta.url));
 const manifest = JSON.parse(readFileSync(path.join(extensionDir, "manifest.json"), "utf8"));
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+const popupHtml = readFileSync(path.join(extensionDir, "popup.html"), "utf8");
 
 describe("manifest v3 shape", () => {
     test("declares manifest_version 3", () => {
@@ -76,6 +77,7 @@ describe("packaged files", () => {
         manifest.action.default_popup,
         ...manifest.content_scripts.flatMap((script) => [...script.js, ...script.css]),
         manifest.background.service_worker,
+        ...[...popupHtml.matchAll(/(?:src|href)="\.\/([^"]+)"/g)].map((match) => match[1]),
     ];
 
     // Guards the defect where img/torrents-favicon.png was declared but absent.

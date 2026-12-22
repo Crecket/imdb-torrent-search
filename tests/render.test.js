@@ -647,3 +647,15 @@ describe("describeTorrent size estimates", () => {
         expect(describeTorrent({ title: "Show S01 1080p", size: "60 GB" })).not.toContain("×");
     });
 });
+
+test("seasons numbered by year do not fill the picker with empty options", () => {
+    const options = seasonOptions([
+        { season: 2, episodes: [] },
+        { season: 2024, episodes: [] },
+    ]);
+    expect(options.map((entry) => entry.season)).toEqual([1, 2, 2024]);
+});
+
+test("a failed pack lookup does not claim there are none", () => {
+    expect(renderSeasonPacks([], { season: 1, state: "error" }).textContent).toContain("Could not load");
+});

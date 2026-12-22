@@ -19,7 +19,15 @@ export function readImdbId(pathname) {
     return match ? match[1] : null;
 }
 
-function fromJsonLd(doc) {
+/** IMDb escapes its JSON-LD strings as HTML ("Schindler&apos;s List"). The
+ *  textarea lives in an inert document and only ever holds text. */
+function decodeEntities(doc, text) {
+    const area = doc.implementation.createHTMLDocument("").createElement("textarea");
+    area.innerHTML = text;
+    return area.value;
+}
+
+function fromJsonLd(doc, imdbID) {
     for (const node of doc.querySelectorAll('script[type="application/ld+json"]')) {
         let payload;
         try {
@@ -31,9 +39,15 @@ function fromJsonLd(doc) {
         const entries = Array.isArray(payload) ? payload : [payload];
         for (const entry of entries) {
             if (!entry || typeof entry.name !== "string") continue;
+
+            // After a client-side navigation the block can still describe the
+            // previous title.
+            const describedId = /tt\d{5,10}/.exec(entry.url ?? "")?.[0];
+            if (imdbID && describedId && describedId !== imdbID) continue;
+
             const year = /\d{4}/.exec(entry.datePublished ?? "");
             return {
-                title: entry.name.trim(),
+                title: decodeEntities(doc, entry.name).trim(),
                 year: year ? year[0] : "",
                 type: SERIES_TYPES.has(entry["@type"]) ? "series" : "movie",
             };
@@ -68,6 +82,6 @@ function fromDom(doc) {
  * Read title, year and type for the current title page.
  * JSON-LD is authoritative when present; the DOM scrape is the fallback.
  */
-export function readPageInfo(doc) {
-    return fromJsonLd(doc) ?? fromDom(doc);
+export function readPageInfo(doc, imdbID) {
+    return fromJsonLd(doc, imdbID) ?? fromDom(doc);
 }

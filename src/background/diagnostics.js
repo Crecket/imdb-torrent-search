@@ -1,4 +1,5 @@
 import { YTS_BASES } from "./providers/yts.js";
+import { TORRENTIO_BASE } from "./providers/torrentio.js";
 import { CINEMETA_BASE } from "./providers/cinemeta.js";
 
 const EZTV_PROBE = "https://eztvx.to/api/get-torrents?limit=5&imdb_id=0944947&page=1";
@@ -14,6 +15,7 @@ const EZTV_PROBE = "https://eztvx.to/api/get-torrents?limit=5&imdb_id=0944947&pa
  */
 export async function checkHosts({ timeoutMs = 25000 } = {}) {
     const targets = [
+        ["Torrentio", `${TORRENTIO_BASE}/stream/movie/tt0111161.json`],
         ...YTS_BASES.map((base) => [`YTS  ${new URL(base).hostname}`, `${base}/list_movies.json?query_term=tt0111161`]),
         ["EZTV eztvx.to", EZTV_PROBE],
         // The series fallback's episode list; it has no host permission and
@@ -41,7 +43,12 @@ export async function checkHosts({ timeoutMs = 25000 } = {}) {
             }
 
             const body = await response.json();
-            const count = body?.data?.movie_count ?? body?.torrents_count ?? body?.meta?.videos?.length ?? "?";
+            const count =
+                body?.data?.movie_count ??
+                body?.torrents_count ??
+                body?.meta?.videos?.length ??
+                body?.streams?.length ??
+                "?";
             console.log(`%c  OK        ${label}  (${ms}ms, count=${count})`, "color:#3fb950");
             results.push({ label, ok: true, ms, count });
         } catch (error) {
@@ -55,10 +62,13 @@ export async function checkHosts({ timeoutMs = 25000 } = {}) {
     }
 
     const ytsUp = results.filter((r) => r.label.startsWith("YTS") && r.ok).length;
+    const torrentioUp = results.some((r) => r.label === "Torrentio" && r.ok);
     if (ytsUp === 0) {
         console.log(
-            "%c  No YTS host answered — movie lookups cannot work on this network.\n" +
-                "  This is usually an ISP-level block rather than a bug; series still work.",
+            torrentioUp
+                ? "%c  No YTS host answered. Movies still work through Torrentio; only the fallback is missing."
+                : "%c  Neither Torrentio nor YTS answered — movie lookups cannot work on this network.\n" +
+                      "  This is usually an ISP-level block rather than a bug.",
             "color:#d29922",
         );
     }

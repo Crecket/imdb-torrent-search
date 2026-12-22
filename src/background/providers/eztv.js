@@ -1,5 +1,5 @@
 import { fetchJson } from "../http.js";
-import { isSafeUrl } from "../../shared/urls.js";
+import { isMagnetUrl } from "../../shared/urls.js";
 
 /** eztv.re now 301s here; requesting the final host directly avoids the redirect. */
 const EZTV_BASE = "https://eztvx.to/api/get-torrents";
@@ -82,7 +82,7 @@ export async function fetchSeriesTorrents(imdbID, { fetchJsonImpl = fetchJson, m
         const rows = Array.isArray(payload?.torrents) ? payload.torrents : [];
 
         for (const row of rows) {
-            if (!isSafeUrl(row?.magnet_url)) continue;
+            if (!isMagnetUrl(row?.magnet_url)) continue;
             collected.push(normalise(row));
         }
 

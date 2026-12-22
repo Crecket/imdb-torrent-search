@@ -133,3 +133,18 @@ describe("evict", () => {
         expect(storage.remove).not.toHaveBeenCalled();
     });
 });
+
+test("a full store drops the oldest lookups to make room, never settings", async () => {
+    const storage = fakeStorage({
+        autoShow: true,
+        "cache:movie:old": { data: [], fetchedAt: 1 },
+        "cache:movie:new": { data: [], fetchedAt: 2 },
+    });
+    const { set } = storage;
+    storage.set = jest.fn(async (values) => {
+        if (Object.keys(storage._dump()).length >= 3) throw new Error("QUOTA_BYTES quota exceeded");
+        return set(values);
+    });
+    await writeCache("cache:movie:tt1", [], storage);
+    expect(Object.keys(storage._dump()).sort()).toEqual(["autoShow", "cache:movie:new", "cache:movie:tt1"]);
+});

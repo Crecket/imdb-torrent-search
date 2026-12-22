@@ -8,8 +8,11 @@ import logger from "../../shared/logger.js";
  * Torrentio answers in roughly 100ms and aggregates many trackers. YTS is kept
  * only as a fallback: its surviving mirror regularly takes 20s or times out, so
  * it is consulted just when Torrentio fails or genuinely has nothing.
+ *
+ * `onFailure` is called for each source that fails, so the caller can tell
+ * "nothing exists" from "nothing found while a source was down".
  */
-export async function fetchMovieTorrents(imdbID, { sources } = {}) {
+export async function fetchMovieTorrents(imdbID, { sources, onFailure } = {}) {
     const providers = sources ?? [
         ["torrentio", fromTorrentio],
         ["yts", fromYts],
@@ -25,6 +28,7 @@ export async function fetchMovieTorrents(imdbID, { sources } = {}) {
         } catch (error) {
             logger.debug(`${name} failed for ${imdbID}`, error);
             failures.push(`${name}: ${error.message}`);
+            onFailure?.(error);
         }
     }
 

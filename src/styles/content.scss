@@ -373,6 +373,12 @@ $peers: #f87171;
             vertical-align: middle;
         }
 
+        // Release names are often one long dotted word that would push the
+        // download buttons out of the panel.
+        &:not(.its-movies) td:nth-child(2) {
+            overflow-wrap: anywhere;
+        }
+
         thead th,
         .its-subhead th {
             color: $panel-muted;

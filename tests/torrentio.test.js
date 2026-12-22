@@ -212,3 +212,8 @@ describe("fetchEpisodeTorrents", () => {
         expect(peak).toBe(3);
     });
 });
+
+test("an explicit resolution beats a UHD source tag", () => {
+    expect(parseStream({ title: "Film UHD BDRip 1080p", infoHash: "a".repeat(40) }).quality).toBe("1080p");
+    expect(parseStream({ title: "Film UHD BDRip", infoHash: "a".repeat(40) }).quality).toBe("2160p");
+});

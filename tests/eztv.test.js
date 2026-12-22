@@ -144,3 +144,8 @@ describe("parseSource", () => {
         expect(result.map((t) => t.source)).toEqual(["HDTV", "WEB-DL"]);
     });
 });
+
+test("drops rows whose magnet is a web address", async () => {
+    const fetchJsonImpl = async () => ({ torrents: [{ title: "x", magnet_url: "https://evil.example/x.exe" }] });
+    await expect(fetchSeriesTorrents("tt1", { fetchJsonImpl })).resolves.toEqual([]);
+});
