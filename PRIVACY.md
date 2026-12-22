@@ -23,7 +23,7 @@ index APIs so they can return matching results:
 | `torrentio.strem.fun`           | IMDb ID, plus season and episode numbers for series | Movie and season-pack listings; series episodes (fallback) |
 | `movies-api.accel.li`, `yts.mx` | IMDb ID          | Movie torrent listings (fallback)                          |
 | `eztvx.to`                      | Numeric IMDb ID  | Series torrent listings                                    |
-| `v3-cinemeta.strem.io`          | IMDb ID          | Series episode list, only when EZTV fails or has nothing   |
+| `v3-cinemeta.strem.io`          | IMDb ID          | Series episode list, when EZTV has no episodes for a show or season |
 
 Requests are made with `credentials: "omit"`, so no cookies are attached.
 

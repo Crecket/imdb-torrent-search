@@ -1,7 +1,8 @@
 import { formatBytes } from "../shared/format.js";
+import { MOVIE_PER_QUALITY, limitPerQuality } from "../shared/limits.js";
 import { isSafeImageUrl, isSafeUrl } from "../shared/urls.js";
 
-export { formatBytes };
+export { formatBytes, limitPerQuality };
 
 /**
  * Every node here is built with createElement and filled with textContent.
@@ -38,6 +39,7 @@ export function describeTorrent(torrent) {
     } else if (size) {
         parts.push(size);
     }
+    if (torrent.sizeIsPerFile) parts.push("one file of a larger torrent");
     if (torrent.source) parts.push(torrent.source);
 
     const name = torrent.title || "";
@@ -78,38 +80,6 @@ export function renderStatus(text, tone = "info") {
     const node = el("div", { className: "its-status", text: text ?? "" });
     node.dataset.tone = tone;
     return node;
-}
-
-/** Releases shown per quality tier. Movies get one more than episodes: a film
- *  has a single row per release, where a season lists every episode. */
-export const MOVIE_PER_QUALITY = 3;
-export const EPISODE_PER_QUALITY = 2;
-
-/**
- * Keep only the best-seeded few releases of each quality.
- *
- * Torrentio can return 50+ streams for one film and 60+ for one episode, most
- * of them near-duplicates at the same quality. Showing every one buries the
- * useful entries.
- */
-export function limitPerQuality(torrents, max = EPISODE_PER_QUALITY) {
-    const buckets = new Map();
-
-    for (const torrent of torrents ?? []) {
-        const key = torrent.quality ?? "unknown";
-        if (!buckets.has(key)) buckets.set(key, []);
-        buckets.get(key).push(torrent);
-    }
-
-    const kept = new Set();
-    for (const bucket of buckets.values()) {
-        bucket.sort((a, b) => (b.seeds ?? 0) - (a.seeds ?? 0));
-        for (const torrent of bucket.slice(0, max)) kept.add(torrent);
-    }
-
-    // Preserve the incoming order (already sorted by quality) rather than
-    // regrouping, so the table still reads best-quality-first.
-    return (torrents ?? []).filter((torrent) => kept.has(torrent));
 }
 
 /** Qualities we could not parse out of a release name. */
@@ -231,7 +201,8 @@ export function renderMovieTable(allTorrents, { magnetIcon, perQuality = MOVIE_P
     return table;
 }
 
-const MAX_SEASON = 99;
+/** Anything above this is a year, as used for daily shows. */
+export const MAX_SEASON = 99;
 
 /**
  * Every season the picker should offer.
@@ -270,8 +241,24 @@ export function seasonOptions(grouped, extraSeason) {
     return options;
 }
 
-export function renderSeriesTable(torrents, { magnetIcon, defaultSeason, extraSeason } = {}) {
+const episodeCount = (count) => `${count} episode${count === 1 ? "" : "s"}`;
+
+/**
+ * `knownSeasons` ([{ season, count }]) names seasons whose episodes are not
+ * loaded, and `loadEpisodes(season)` fetches one season's torrents when an
+ * empty season is selected.
+ */
+export function renderSeriesTable(
+    torrents,
+    { magnetIcon, defaultSeason, extraSeason, knownSeasons = [], loadEpisodes } = {},
+) {
     const grouped = groupEpisodes(torrents ?? []);
+    for (const { season, count } of knownSeasons) {
+        const entry = grouped.find((candidate) => candidate.season === season);
+        if (entry) entry.count = count;
+        else grouped.push({ season, episodes: [], count });
+    }
+    grouped.sort((a, b) => a.season - b.season);
     const seasons = seasonOptions(grouped, extraSeason);
     if (seasons.length === 0) return renderMessage("No direct torrents were found.");
 
@@ -286,21 +273,21 @@ export function renderSeriesTable(torrents, { magnetIcon, defaultSeason, extraSe
     const wrap = el("div", { className: "its-select-wrap" });
     const select = el("select", { className: "its-season-select", attrs: { "aria-label": "Season" } });
 
-    for (const { season, episodes } of seasons) {
-        select.append(
-            el("option", {
-                text:
-                    episodes.length === 0
-                        ? `${season} — season pack only`
-                        : `${season} — ${episodes.length} episode${episodes.length === 1 ? "" : "s"}`,
-                attrs: { value: String(season) },
-            }),
+    const optionText = ({ season, episodes, count }) => {
+        const total = Math.max(episodes.length, count ?? 0);
+        return total === 0 ? String(season) : `${season} — ${episodeCount(total)}`;
+    };
+    const fillOptions = () =>
+        select.replaceChildren(
+            ...seasons.map((entry) =>
+                el("option", { text: optionText(entry), attrs: { value: String(entry.season) } }),
+            ),
         );
-    }
+    fillOptions();
 
     // Default to the most recent season that actually has episodes; falling on
     // an empty one would show a blank table for no reason.
-    const withEpisodes = seasons.filter((entry) => entry.episodes.length > 0);
+    const withEpisodes = seasons.filter((entry) => entry.episodes.length > 0 || entry.count > 0);
     const initial = seasons.some((entry) => entry.season === defaultSeason)
         ? defaultSeason
         : (withEpisodes[withEpisodes.length - 1] ?? seasons[seasons.length - 1]).season;
@@ -335,18 +322,7 @@ export function renderSeriesTable(torrents, { magnetIcon, defaultSeason, extraSe
         if (!seasons.some((entry) => entry.season === wanted)) {
             seasons.push({ season: wanted, episodes: [] });
             seasons.sort((a, b) => a.season - b.season);
-            select.replaceChildren();
-            for (const { season, episodes } of seasons) {
-                select.append(
-                    el("option", {
-                        text:
-                            episodes.length === 0
-                                ? `${season} — season pack only`
-                                : `${season} — ${episodes.length} episode${episodes.length === 1 ? "" : "s"}`,
-                        attrs: { value: String(season) },
-                    }),
-                );
-            }
+            fillOptions();
         }
 
         select.value = String(wanted);
@@ -356,7 +332,7 @@ export function renderSeriesTable(torrents, { magnetIcon, defaultSeason, extraSe
 
     picker.append(jump);
 
-    const total = seasons.reduce((sum, entry) => sum + entry.episodes.length, 0);
+    const total = seasons.reduce((sum, entry) => sum + Math.max(entry.episodes.length, entry.count ?? 0), 0);
     picker.append(
         el("span", {
             className: "its-total",
@@ -368,19 +344,35 @@ export function renderSeriesTable(torrents, { magnetIcon, defaultSeason, extraSe
     const body = el("tbody");
     table.append(body);
 
+    const paintNote = (text) => {
+        const row = el("tr", { className: "its-empty-season" });
+        row.append(el("td", { text, attrs: { colspan: "3" } }));
+        body.replaceChildren(row);
+    };
+
+    const load = async (entry) => {
+        paintNote("Loading episodes…");
+        const isCurrent = () => Number(select.value) === entry.season;
+        try {
+            const rows = await loadEpisodes(entry.season);
+            entry.loaded = true;
+            entry.episodes = groupEpisodes(rows).find((group) => group.season === entry.season)?.episodes ?? [];
+            const option = [...select.options].find((candidate) => candidate.value === String(entry.season));
+            if (option) option.textContent = optionText(entry);
+            if (isCurrent()) paint(entry.season);
+        } catch (error) {
+            // Not marked as loaded, so selecting the season again retries.
+            if (isCurrent()) paintNote(`Could not load episodes: ${error.message}`);
+        }
+    };
+
     const paint = (season) => {
         const entry = seasons.find((candidate) => candidate.season === season) ?? seasons[0];
         const rows = [];
 
         if (entry.episodes.length === 0) {
-            const row = el("tr", { className: "its-empty-season" });
-            row.append(
-                el("td", {
-                    text: "No individual episodes indexed for this season. Any season pack is shown above.",
-                    attrs: { colspan: "3" },
-                }),
-            );
-            body.replaceChildren(row);
+            if (loadEpisodes && !entry.loaded) load(entry);
+            else paintNote("No individual episodes indexed for this season. Any season pack is shown above.");
             return;
         }
 
@@ -390,7 +382,7 @@ export function renderSeriesTable(torrents, { magnetIcon, defaultSeason, extraSe
 
         for (const episode of entry.episodes) {
             const row = el("tr");
-            row.append(el("td", { text: episode.episode }));
+            row.append(el("td", { text: episode.torrents[0]?.airDate?.slice(5) ?? episode.episode }));
             row.append(el("td", { text: episode.torrents[0]?.title ?? "" }));
 
             const qualityCell = el("td", { className: "its-qualities" });
@@ -403,12 +395,24 @@ export function renderSeriesTable(torrents, { magnetIcon, defaultSeason, extraSe
                 );
                 if (!link) return;
                 link.classList.add("its-button");
-                if (torrent.source) link.append(el("span", { className: "its-src", text: torrent.source }));
+                const tags = [torrent.source, torrent.sizeIsPerFile && "pack"].filter(Boolean).join(" · ");
+                if (tags) link.append(el("span", { className: "its-src", text: tags }));
                 if (index > 0) qualityCell.append(document.createTextNode(" "));
                 qualityCell.append(link);
             });
             row.append(qualityCell);
 
+            rows.push(row);
+        }
+
+        if (entry.loaded && entry.count > entry.episodes.length) {
+            const row = el("tr", { className: "its-empty-season" });
+            row.append(
+                el("td", {
+                    text: `Torrents found for ${entry.episodes.length} of ${entry.count} episodes.`,
+                    attrs: { colspan: "3" },
+                }),
+            );
             rows.push(row);
         }
 

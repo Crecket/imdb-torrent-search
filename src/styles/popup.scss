@@ -224,6 +224,16 @@ button.primary {
     color: #fff;
     font-weight: 500;
 
+    .undo {
+        padding: 0;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        text-decoration: underline;
+        cursor: pointer;
+    }
+
     &[data-tone="error"] {
         background: #a40e26;
     }

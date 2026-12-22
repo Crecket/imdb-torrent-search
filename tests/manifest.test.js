@@ -32,9 +32,9 @@ describe("manifest v3 shape", () => {
         expect(manifest.permissions).toContain("storage");
     });
 
-    test("declares host_permissions including the eztv redirect target", () => {
+    test("asks only for hosts the extension calls", () => {
         expect(manifest.host_permissions).toContain("https://eztvx.to/*");
-        expect(manifest.host_permissions).toContain("https://eztv.re/*");
+        expect(manifest.host_permissions).not.toContain("https://eztv.re/*");
     });
 
     test("requests no plaintext http hosts", () => {
@@ -62,6 +62,7 @@ describe("manifest v3 shape", () => {
 
     test("matches imdb subdomains, not just www", () => {
         expect(manifest.content_scripts[0].matches).toContain("https://*.imdb.com/title/*");
+        expect(manifest.content_scripts[0].matches).toContain("https://*.imdb.com/*/title/*");
     });
 
     test("version tracks package.json", () => {

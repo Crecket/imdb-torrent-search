@@ -177,33 +177,45 @@ export async function fetchMovieTorrents(imdbID, { fetchJsonImpl = fetchJson } =
     return streams
         .map(parseStream)
         .filter(Boolean)
+        .map((torrent) =>
+            // One film out of a collection: the download is bigger than this.
+            torrent.sizeIsPerFile && torrent.size ? { ...torrent, size: `${torrent.size}/file` } : torrent,
+        )
         .sort((a, b) => (QUALITY_RANK[b.quality] ?? -1) - (QUALITY_RANK[a.quality] ?? -1) || b.seeds - a.seeds);
 }
+
+/** Most episodes looked up for one season, newest first. Soaps and daily shows
+ *  run to 250 a season, at a request each. */
+export const MAX_EPISODES = 60;
 
 /** Episode requests in flight at once; enough to finish a long show in seconds
  *  without hammering Torrentio. */
 const EPISODE_CONCURRENCY = 6;
 
 /**
- * Every episode's torrents for a series, in EZTV's row shape so the same table
+ * One season's episode torrents, in EZTV's row shape so the same table
  * renders either source.
  *
  * Torrentio keys series streams by episode, so the episode list comes from
  * Cinemeta and each episode is a request of its own. Season packs are dropped:
  * they already have their own row. A failed episode is skipped rather than
- * failing the show, unless every episode fails.
+ * failing the season, unless every episode fails; `onPartial` reports it.
  */
 export async function fetchEpisodeTorrents(
     imdbID,
-    { fetchJsonImpl = fetchJson, listEpisodes = fetchEpisodeList, concurrency = EPISODE_CONCURRENCY } = {},
+    season,
+    { fetchJsonImpl = fetchJson, listEpisodes = fetchEpisodeList, concurrency = EPISODE_CONCURRENCY, onPartial } = {},
 ) {
-    const episodes = await listEpisodes(imdbID);
+    const listed = await listEpisodes(imdbID);
+    const episodes = listed.filter((entry) => entry.season === season).slice(-MAX_EPISODES);
     const collected = [];
     let failures = 0;
+    let succeeded = 0;
+    let throttled = false;
     let lastError;
     let next = 0;
 
-    const fetchEpisode = async ({ season, episode }) => {
+    const fetchEpisode = async ({ episode }) => {
         const id = `${encodeURIComponent(imdbID)}:${season}:${episode}`;
         const payload = await fetchJsonImpl(`${TORRENTIO_BASE}/stream/series/${id}.json`, {
             retries: 1,
@@ -227,25 +239,30 @@ export async function fetchEpisodeTorrents(
                 seeds: parsed.seeds,
                 peers: parsed.peers,
                 sizeBytes: parsed.sizeBytes,
+                ...(parsed.sizeIsPerFile && { sizeIsPerFile: true }),
             });
         }
     };
 
     const worker = async () => {
-        while (next < episodes.length) {
+        while (next < episodes.length && !throttled) {
             const target = episodes[next];
             next += 1;
             try {
                 await fetchEpisode(target);
+                succeeded += 1;
             } catch (error) {
                 failures += 1;
                 lastError = error;
+                // Asking on after a 429 only prolongs the block.
+                if (error.status === 429) throttled = true;
             }
         }
     };
 
     await Promise.all(Array.from({ length: Math.min(concurrency, episodes.length) }, worker));
 
-    if (episodes.length > 0 && failures === episodes.length) throw lastError;
+    if (failures > 0 && succeeded === 0) throw lastError;
+    if (failures > 0) onPartial?.(lastError);
     return collected;
 }

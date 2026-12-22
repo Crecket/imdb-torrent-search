@@ -38,7 +38,10 @@ function normalise(torrent, title) {
  * Resolves to an empty array when the movie is simply not indexed; throws only
  * when every base is unreachable.
  */
-export async function fetchMovieTorrents(imdbID, { fetchJsonImpl = fetchJson, bases = YTS_BASES } = {}) {
+export async function fetchMovieTorrents(
+    imdbID,
+    { fetchJsonImpl = fetchJson, bases = YTS_BASES, emptyGraceMs = 3000 } = {},
+) {
     // Bases are raced rather than tried in order. Sequentially, latency is the
     // sum of every dead host's timeout plus the surviving one's response time,
     // and the ordering has to be right for the user's network. Racing makes it
@@ -57,7 +60,20 @@ export async function fetchMovieTorrents(imdbID, { fetchJsonImpl = fetchJson, ba
     });
 
     try {
-        return await Promise.any(attempts);
+        const first = await Promise.any(attempts);
+        if (first.length > 0) return first;
+
+        // A mirror that has the film may still be on its way, but a dead one
+        // must not hold up a genuine "not found" for its whole timeout.
+        const withResults = Promise.any(
+            attempts.map(async (attempt) => {
+                const torrents = await attempt;
+                if (torrents.length === 0) throw new Error("empty");
+                return torrents;
+            }),
+        ).catch(() => first);
+        const deadline = new Promise((resolve) => setTimeout(resolve, emptyGraceMs, first));
+        return await Promise.race([withResults, deadline]);
     } catch (error) {
         // Promise.any rejects with an AggregateError only when every base failed.
         const reasons = error?.errors?.map((e) => e.message).join("; ") || "no API base reachable";

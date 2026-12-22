@@ -1,40 +1,51 @@
 import { fetchSeriesTorrents as fromEztv } from "./eztv.js";
-import { fetchEpisodeTorrents as fromTorrentio } from "./torrentio.js";
+import { fetchEpisodeList } from "./cinemeta.js";
 import logger from "../../shared/logger.js";
 
+/** Episode list to [{ season, count }], in season order. */
+export function countSeasons(episodes) {
+    const counts = new Map();
+    for (const { season } of episodes) counts.set(season, (counts.get(season) ?? 0) + 1);
+    return [...counts.entries()].sort(([a], [b]) => a - b).map(([season, count]) => ({ season, count }));
+}
+
 /**
- * Series episode lookups, EZTV first.
+ * Series lookup: EZTV's episodes, or failing that just the list of seasons.
  *
  * EZTV returns a whole show in a few paged requests, but it is blocked outright
  * in some countries (HTTP 451) and misses some shows. Torrentio needs one
- * request per episode, so it is only consulted when EZTV fails or has nothing.
+ * request per episode — hundreds for a long show — so the fallback only names
+ * the seasons, and each one is loaded when the viewer selects it.
  *
  * `onFailure` is called for each source that fails, so the caller can tell
  * "nothing exists" from "nothing found while a source was down".
  */
-export async function fetchSeriesTorrents(imdbID, { sources, onFailure } = {}) {
-    const providers = sources ?? [
-        ["eztv", fromEztv],
-        ["torrentio", fromTorrentio],
-    ];
+export async function fetchSeriesTorrents(
+    imdbID,
+    { eztv = fromEztv, listEpisodes = fetchEpisodeList, onFailure } = {},
+) {
+    let eztvError;
+    try {
+        let partial = false;
+        const data = await eztv(imdbID, { onPartial: () => (partial = true) });
+        if (data.length > 0) return { data, partial };
+    } catch (error) {
+        logger.debug(`eztv failed for ${imdbID}`, error);
+        eztvError = error;
+        onFailure?.(error);
+    }
 
-    const failures = [];
-
-    for (const [name, provider] of providers) {
-        try {
-            const torrents = await provider(imdbID);
-            if (torrents.length > 0) return torrents;
-            logger.debug(`${name} returned no torrents for ${imdbID}`);
-        } catch (error) {
-            logger.debug(`${name} failed for ${imdbID}`, error);
-            failures.push(`${name}: ${error.message}`);
-            onFailure?.(error);
+    try {
+        return { data: [], seasons: countSeasons(await listEpisodes(imdbID)) };
+    } catch (error) {
+        logger.debug(`cinemeta failed for ${imdbID}`, error);
+        if (eztvError) {
+            throw new Error(
+                `Series lookup failed for ${imdbID} — eztv: ${eztvError.message}; cinemeta: ${error.message}`,
+                { cause: error },
+            );
         }
+        onFailure?.(error);
+        return { data: [], seasons: [] };
     }
-
-    if (failures.length === providers.length) {
-        throw new Error(`Series lookup failed for ${imdbID} — ${failures.join("; ")}`);
-    }
-
-    return [];
 }

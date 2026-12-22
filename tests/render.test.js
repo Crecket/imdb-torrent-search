@@ -12,10 +12,8 @@ import {
     formatAge,
     formatBytes,
     describeTorrent,
-    limitPerQuality,
-    MOVIE_PER_QUALITY,
-    EPISODE_PER_QUALITY,
 } from "../src/content/render.js";
+import { MOVIE_PER_QUALITY, EPISODE_PER_QUALITY, limitPerQuality } from "../src/shared/limits.js";
 
 const ICON = { magnetIcon: "chrome-extension://abc/img/icon-magnet.gif" };
 
@@ -203,7 +201,7 @@ describe("season selector", () => {
 
     test("marks a season with no indexed episodes", () => {
         const el = renderSeriesTable(manySeasons(), ICON);
-        expect(el.querySelector('option[value="5"]').textContent).toBe("5 — season pack only");
+        expect(el.querySelector('option[value="5"]').textContent).toBe("5");
         expect(el.querySelector('option[value="2"]').textContent).toBe("2 — 1 episode");
     });
 
@@ -231,7 +229,7 @@ describe("season selector", () => {
         el.querySelector(".its-season-jump-input").value = "14";
         el.querySelector(".its-season-jump").dispatchEvent(new Event("submit"));
 
-        expect(el.querySelector('option[value="14"]').textContent).toBe("14 — season pack only");
+        expect(el.querySelector('option[value="14"]').textContent).toBe("14");
         expect(el.querySelector("select").value).toBe("14");
         expect(el.querySelector(".its-empty-season")).not.toBeNull();
     });
@@ -658,4 +656,62 @@ test("seasons numbered by year do not fill the picker with empty options", () =>
 
 test("a failed pack lookup does not claim there are none", () => {
     expect(renderSeasonPacks([], { season: 1, state: "error" }).textContent).toContain("Could not load");
+});
+
+describe("seasons loaded on demand", () => {
+    const row = { season: 2, episode: 1, quality: "720p", title: "Show S02E01", magnet: "magnet:?xt=urn:btih:a" };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    test("loads only the selected season and reports missing episodes", async () => {
+        const asked = [];
+        const loadEpisodes = async (season) => {
+            asked.push(season);
+            return [row];
+        };
+        const el = renderSeriesTable([], {
+            knownSeasons: [
+                { season: 1, count: 10 },
+                { season: 2, count: 8 },
+            ],
+            loadEpisodes,
+        });
+        expect(el.querySelector("select").value).toBe("2");
+        expect(el.querySelector('option[value="1"]').textContent).toBe("1 — 10 episodes");
+        await settle();
+        expect(asked).toEqual([2]);
+        expect(el.querySelector("tbody").textContent).toContain("Show S02E01");
+        expect(el.querySelector("tbody").textContent).toContain("1 of 8 episodes");
+    });
+
+    test("a failed season can be retried by selecting it again", async () => {
+        let attempts = 0;
+        const loadEpisodes = async () => {
+            attempts += 1;
+            if (attempts === 1) throw new Error("HTTP 429");
+            return [row];
+        };
+        const el = renderSeriesTable([], { knownSeasons: [{ season: 2, count: 1 }], loadEpisodes });
+        await settle();
+        expect(el.querySelector("tbody").textContent).toContain("HTTP 429");
+        el.querySelector("select").dispatchEvent(new Event("change"));
+        await settle();
+        expect(el.querySelector("tbody").textContent).toContain("Show S02E01");
+    });
+});
+
+test("daily episodes are listed by date", () => {
+    const rows = [{ season: 2026, episode: 1210, airDate: "2026-12-10", magnet: "magnet:?xt=urn:btih:a", title: "x" }];
+    expect(renderSeriesTable(rows).querySelector("tbody td").textContent).toBe("12-10");
+});
+
+test("an episode that is really a pack says so", () => {
+    const rows = [{ season: 1, episode: 1, quality: "720p", sizeIsPerFile: true, magnet: "magnet:?xt=urn:btih:a" }];
+    expect(renderSeriesTable(rows).querySelector(".its-src").textContent).toBe("pack");
+});
+
+test("a seeded torrent of just this title is kept over a better seeded pack", () => {
+    const own = { quality: "720p", seeds: 2 };
+    const pack = { quality: "720p", seeds: 300, sizeIsPerFile: true };
+    expect(limitPerQuality([pack, own], 1)).toEqual([own]);
+    expect(limitPerQuality([pack, { ...own, seeds: 0 }], 1)).toEqual([pack]);
 });

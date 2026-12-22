@@ -65,8 +65,9 @@ async function setMakingRoom(key, entry, area) {
     }
 }
 
-export async function writeCache(key, data, storage) {
-    const entry = { data, fetchedAt: Date.now() };
+/** `extra` holds anything stored beside the torrents, such as a season list. */
+export async function writeCache(key, data, storage, extra) {
+    const entry = { ...extra, data, fetchedAt: Date.now() };
     try {
         await setMakingRoom(key, entry, storageArea(storage));
         await evict(storage);

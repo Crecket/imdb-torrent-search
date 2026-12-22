@@ -14,7 +14,7 @@ function mockRuntime(response) {
 }
 
 test("message types are stable wire values", () => {
-    expect(MESSAGE_TYPES).toEqual({ MOVIE: "movie", SERIES: "series", SEASON: "season" });
+    expect(MESSAGE_TYPES).toEqual({ MOVIE: "movie", SERIES: "series", SEASON: "season", EPISODES: "episodes" });
 });
 
 describe("envelope", () => {

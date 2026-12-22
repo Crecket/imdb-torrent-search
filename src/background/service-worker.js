@@ -1,8 +1,9 @@
 import { MESSAGE_TYPES, ok, fail } from "../shared/messages.js";
 import { fetchMovieTorrents } from "./providers/movies.js";
 import { fetchSeriesTorrents } from "./providers/series.js";
-import { fetchSeasonPacks } from "./providers/torrentio.js";
+import { fetchEpisodeTorrents, fetchSeasonPacks } from "./providers/torrentio.js";
 import { cacheKey, isStale, readCache, writeCache } from "./cache.js";
+import { MOVIE_PER_QUALITY, limitPerEpisode, limitPerQuality } from "../shared/limits.js";
 import logger from "../shared/logger.js";
 import "./diagnostics.js";
 
@@ -13,28 +14,42 @@ import "./diagnostics.js";
  */
 const inFlight = new Map();
 
-function fetchFor(type, imdbID, season, episodeCount, onFailure) {
-    if (type === MESSAGE_TYPES.SERIES) return fetchSeriesTorrents(imdbID, { onFailure });
-    if (type === MESSAGE_TYPES.SEASON) return fetchSeasonPacks(imdbID, season, { episodeCount });
-    return fetchMovieTorrents(imdbID, { onFailure });
+/** Every lookup as { data, seasons?, partial? }, cut down to what the page can
+ *  show: a popular title has hundreds of near-identical releases, and storing
+ *  them all filled the storage quota with a single series. */
+async function fetchFor(type, imdbID, season, episodeCount, onFailure) {
+    if (type === MESSAGE_TYPES.SERIES) {
+        const result = await fetchSeriesTorrents(imdbID, { onFailure });
+        return { ...result, data: limitPerEpisode(result.data) };
+    }
+    if (type === MESSAGE_TYPES.EPISODES) {
+        let partial = false;
+        const data = await fetchEpisodeTorrents(imdbID, season, { onPartial: () => (partial = true) });
+        return { data: limitPerEpisode(data), partial };
+    }
+    if (type === MESSAGE_TYPES.SEASON) {
+        return { data: limitPerQuality(await fetchSeasonPacks(imdbID, season, { episodeCount }), 1) };
+    }
+    return { data: limitPerQuality(await fetchMovieTorrents(imdbID, { onFailure }), MOVIE_PER_QUALITY) };
 }
 
 /**
- * Fetch and cache. An empty result while a source was down proves nothing, so
- * it is never cached, and it must not replace results we already have.
+ * Fetch and cache. Neither half a result nor an empty one while a source was
+ * down is the real answer, so they are never cached, and they must not replace
+ * results we already have.
  */
 async function fetchAndCache(type, imdbID, key, season, episodeCount) {
     let sourceFailed = false;
-    const data = await fetchFor(type, imdbID, season, episodeCount, () => {
+    const { data, seasons, partial } = await fetchFor(type, imdbID, season, episodeCount, () => {
         sourceFailed = true;
     });
 
-    if (data.length === 0 && sourceFailed) {
+    if (partial || (data.length === 0 && sourceFailed)) {
         const previous = await readCache(key);
         if (previous?.data.length > 0) throw new Error("a torrent source is unavailable");
-        return { data, fetchedAt: Date.now() };
+        if (partial || !seasons?.length) return { data, seasons, partial, fetchedAt: Date.now() };
     }
-    return writeCache(key, data);
+    return writeCache(key, data, undefined, seasons && { seasons });
 }
 
 function revalidate(type, imdbID, key, season, episodeCount) {
@@ -59,21 +74,22 @@ async function handle(request) {
     if (!Object.values(MESSAGE_TYPES).includes(type)) {
         throw new Error(`Unknown request type: ${type}`);
     }
-    if (type === MESSAGE_TYPES.SEASON && !Number.isInteger(season)) {
+    const perSeason = type === MESSAGE_TYPES.SEASON || type === MESSAGE_TYPES.EPISODES;
+    if (perSeason && !Number.isInteger(season)) {
         throw new Error("Season lookups require an integer season");
     }
 
     // Pack sizes are computed from the episode count, so it is part of the key.
-    const key =
-        type === MESSAGE_TYPES.SEASON
-            ? cacheKey(type, `${imdbID}:${season}:${episodeCount ?? 0}`)
-            : cacheKey(type, imdbID);
+    let scope = imdbID;
+    if (perSeason) scope += `:${season}`;
+    if (type === MESSAGE_TYPES.SEASON) scope += `:${episodeCount ?? 0}`;
+    const key = cacheKey(type, scope);
 
     // Explicit refresh: the caller is already showing stale data and is willing
     // to wait for the network.
     if (request.revalidate) {
         const entry = await revalidate(type, imdbID, key, season, episodeCount);
-        return { data: entry.data, fetchedAt: entry.fetchedAt, stale: false };
+        return { ...entry, stale: false };
     }
 
     const cached = await readCache(key);
@@ -84,11 +100,11 @@ async function handle(request) {
         // caller's follow-up request will join this same promise.
         if (stale) revalidate(type, imdbID, key, season, episodeCount).catch(logger.error);
 
-        return { data: cached.data, fetchedAt: cached.fetchedAt, stale };
+        return { ...cached, stale };
     }
 
     const entry = await revalidate(type, imdbID, key, season, episodeCount);
-    return { data: entry.data, fetchedAt: entry.fetchedAt, stale: false };
+    return { ...entry, stale: false };
 }
 
 chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {

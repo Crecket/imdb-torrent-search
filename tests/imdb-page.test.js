@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { readImdbId, readPageInfo } from "../src/content/imdb-page.js";
+import { isReadablePage, readImdbId, readPageInfo, readParentSeries } from "../src/content/imdb-page.js";
 
 const load = (name) => {
     const html = readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
@@ -99,5 +99,40 @@ describe("JSON-LD details", () => {
         const doc = page({ name: "Old", url: "https://www.imdb.com/title/tt0000001/" });
         expect(readPageInfo(doc, "tt0000001").title).toBe("Old");
         expect(readPageInfo(doc, "tt0000002").title).toBe("");
+    });
+});
+
+describe("isReadablePage", () => {
+    const bare = new DOMParser().parseFromString("<h1>User reviews</h1>", "text/html");
+
+    test("main pages always, in any language", () => {
+        expect(isReadablePage(bare, "/title/tt0944947/")).toBe(true);
+        expect(isReadablePage(bare, "/de/title/tt0944947/")).toBe(true);
+    });
+
+    test("subpages only when JSON-LD describes the title", () => {
+        expect(isReadablePage(bare, "/title/tt0944947/reviews/")).toBe(false);
+        expect(isReadablePage(load("series.html"), "/title/tt0944947/reviews/")).toBe(true);
+    });
+});
+
+describe("readParentSeries", () => {
+    const parse = (html) => new DOMParser().parseFromString(html, "text/html");
+
+    test("finds the show, its name and the season", () => {
+        const doc = parse(`
+            <a data-testid="hero-subnav-bar-all-episodes-button" href="/title/tt0944947/episodes/">All episodes</a>
+            <a data-testid="hero-title-block__series-link" href="/title/tt0944947/?ref_=tt_ov_inf">Game of Thrones</a>
+            <div data-testid="hero-subnav-bar-season-episode-numbers-section">S3.E9</div>`);
+        expect(readParentSeries(doc, "tt1480055")).toEqual({
+            imdbID: "tt0944947",
+            title: "Game of Thrones",
+            season: 3,
+        });
+    });
+
+    test("never returns the episode itself", () => {
+        const doc = parse('<a href="/title/tt1480055/episodes/">Episodes</a>');
+        expect(readParentSeries(doc, "tt1480055")).toBeNull();
     });
 });

@@ -6,10 +6,12 @@
  * background page, which relied on XMLHttpRequest and therefore cannot run
  * inside an MV3 service worker.
  */
-export async function fetchJson(url, { fetchImpl = fetch, timeoutMs = 15000, retries = 1 } = {}) {
+export async function fetchJson(url, { fetchImpl = fetch, timeoutMs = 15000, retries = 1, retryDelayMs = 300 } = {}) {
     let lastError;
 
     for (let attempt = 0; attempt <= retries; attempt += 1) {
+        if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -18,6 +20,7 @@ export async function fetchJson(url, { fetchImpl = fetch, timeoutMs = 15000, ret
 
             if (!response.ok) {
                 const error = new Error(`HTTP ${response.status} for ${url}`);
+                error.status = response.status;
                 error.retryable = response.status >= 500;
                 throw error;
             }

@@ -82,3 +82,26 @@ test("season packs are cached per episode count, which their size depends on", a
     expect(bare.data.data[0].size).toBe("1 GB/ep");
     expect(counted.data.data[0].size).toBe("~8 GB");
 });
+
+test("a blocked EZTV costs one episode list, then one request per episode of the chosen season", async () => {
+    const videos = [1, 2, 3].flatMap((season) => [1, 2].map((episode) => ({ season, episode })));
+    respond = (url) => {
+        if (url.includes("eztv")) return reply({}, 451);
+        if (url.includes("cinemeta")) return reply({ meta: { videos } });
+        return reply({ streams: [{ title: "Show 720p", infoHash: HASH }] });
+    };
+    const series = await send({ type: "series", imdbID: "tt1" });
+    expect(series.data.seasons).toHaveLength(3);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+
+    const episodes = await send({ type: "episodes", imdbID: "tt1", season: 2 });
+    expect(episodes.data.data.map((row) => row.episode)).toEqual([1, 2]);
+    expect(global.fetch).toHaveBeenCalledTimes(5);
+    expect((await send({ type: "series", imdbID: "tt1" })).data.seasons).toHaveLength(3);
+});
+
+test("stores only what the page can show", async () => {
+    respond = () => reply({ streams: Array.from({ length: 50 }, () => ({ title: "Film 1080p", infoHash: HASH })) });
+    await send({ type: "movie", imdbID: "tt1" });
+    expect(store["cache:movie:tt1"].data).toHaveLength(3);
+});

@@ -131,3 +131,35 @@ test("says so when the extension was updated under an open tab", async () => {
     $(ICON).click();
     expect($(PANEL).textContent).toContain("Reload this page");
 });
+
+test("an episode page looks up its show, opened at that season", async () => {
+    respond = async ({ type }) => ({
+        ok: true,
+        data: { data: [], seasons: type === "series" ? [1, 2, 3].map((season) => ({ season, count: 9 })) : undefined },
+    });
+    await open("TVEpisode");
+    $("#hero").insertAdjacentHTML(
+        "beforeend",
+        `<a data-testid="hero-title-block__series-link" href="/title/tt0944947/">Thrones</a>
+         <p data-testid="hero-subnav-bar-season-episode-numbers-section">S2.E4</p>`,
+    );
+    chrome.runtime.sendMessage.mockClear();
+    $(ICON).click();
+    await settle();
+    expect(chrome.runtime.sendMessage.mock.calls.map(([message]) => message)).toEqual([
+        { type: "series", imdbID: "tt0944947" },
+        { type: "episodes", imdbID: "tt0944947", season: 2 },
+        { type: "season", imdbID: "tt0944947", season: 2, episodeCount: 9 },
+    ]);
+});
+
+test("a season numbered by year does not ask for season packs", async () => {
+    const rows = [{ season: 2026, episode: 1210, airDate: "2026-12-10", quality: "720p", magnet, title: "Daily" }];
+    respond = async () => ({ ok: true, data: { data: rows, fetchedAt: Date.now(), stale: false } });
+    await open("TVSeries");
+    chrome.runtime.sendMessage.mockClear();
+    $(ICON).click();
+    await settle();
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
+    expect($(".its-packs")).toBeNull();
+});

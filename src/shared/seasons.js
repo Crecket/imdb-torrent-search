@@ -11,6 +11,7 @@ export function episodesInSeason(torrents, season) {
     let highest = 0;
     for (const torrent of torrents) {
         if (Number(torrent?.season) !== season) continue;
+        if (torrent.airDate) continue; // numbered by date, not by position
         highest = Math.max(highest, Number(torrent?.episode) || 0);
     }
     return highest > 0 ? highest : undefined;

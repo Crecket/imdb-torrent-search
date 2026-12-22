@@ -1,5 +1,10 @@
 import { jest } from "@jest/globals";
-import { parseStream, fetchMovieTorrents, fetchEpisodeTorrents } from "../src/background/providers/torrentio.js";
+import {
+    MAX_EPISODES,
+    parseStream,
+    fetchMovieTorrents,
+    fetchEpisodeTorrents,
+} from "../src/background/providers/torrentio.js";
 
 const stream = (over = {}) => ({
     name: "Torrentio\n4k DV",
@@ -141,7 +146,7 @@ describe("fetchEpisodeTorrents", () => {
             { season: 1, episode: 2 },
         ];
 
-        const result = await fetchEpisodeTorrents("tt0944947", { fetchJsonImpl, listEpisodes });
+        const result = await fetchEpisodeTorrents("tt0944947", 1, { fetchJsonImpl, listEpisodes });
 
         expect(fetchJsonImpl.mock.calls.map(([url]) => url).sort()).toEqual([
             "https://torrentio.strem.fun/stream/series/tt0944947:1:1.json",
@@ -168,7 +173,7 @@ describe("fetchEpisodeTorrents", () => {
         });
         const listEpisodes = async () => [{ season: 1, episode: 1 }];
 
-        const result = await fetchEpisodeTorrents("tt1", { fetchJsonImpl, listEpisodes });
+        const result = await fetchEpisodeTorrents("tt1", 1, { fetchJsonImpl, listEpisodes });
 
         expect(result.map((row) => row.title)).toEqual(["Show.S01E01.720p.HDTV"]);
     });
@@ -183,7 +188,7 @@ describe("fetchEpisodeTorrents", () => {
             { season: 1, episode: 2 },
         ];
 
-        await expect(fetchEpisodeTorrents("tt1", { fetchJsonImpl, listEpisodes })).resolves.toHaveLength(1);
+        await expect(fetchEpisodeTorrents("tt1", 1, { fetchJsonImpl, listEpisodes })).resolves.toHaveLength(1);
     });
 
     test("throws when every episode request fails", async () => {
@@ -192,7 +197,7 @@ describe("fetchEpisodeTorrents", () => {
         };
         const listEpisodes = async () => [{ season: 1, episode: 1 }];
 
-        await expect(fetchEpisodeTorrents("tt1", { fetchJsonImpl, listEpisodes })).rejects.toThrow("HTTP 429");
+        await expect(fetchEpisodeTorrents("tt1", 1, { fetchJsonImpl, listEpisodes })).rejects.toThrow("HTTP 429");
     });
 
     test("keeps no more requests in flight than the concurrency limit", async () => {
@@ -207,7 +212,7 @@ describe("fetchEpisodeTorrents", () => {
         };
         const listEpisodes = async () => Array.from({ length: 10 }, (_, i) => ({ season: 1, episode: i + 1 }));
 
-        await fetchEpisodeTorrents("tt1", { fetchJsonImpl, listEpisodes, concurrency: 3 });
+        await fetchEpisodeTorrents("tt1", 1, { fetchJsonImpl, listEpisodes, concurrency: 3 });
 
         expect(peak).toBe(3);
     });
@@ -216,4 +221,37 @@ describe("fetchEpisodeTorrents", () => {
 test("an explicit resolution beats a UHD source tag", () => {
     expect(parseStream({ title: "Film UHD BDRip 1080p", infoHash: "a".repeat(40) }).quality).toBe("1080p");
     expect(parseStream({ title: "Film UHD BDRip", infoHash: "a".repeat(40) }).quality).toBe("2160p");
+});
+
+describe("fetchEpisodeTorrents limits", () => {
+    const listEpisodes = async () => [
+        { season: 1, episode: 1 },
+        ...Array.from({ length: 250 }, (_, i) => ({ season: 2, episode: i + 1 })),
+    ];
+
+    test("asks only for the wanted season, and its newest episodes", async () => {
+        const fetchJsonImpl = jest.fn(async () => ({ streams: [] }));
+        await fetchEpisodeTorrents("tt1", 2, { fetchJsonImpl, listEpisodes });
+        expect(fetchJsonImpl).toHaveBeenCalledTimes(MAX_EPISODES);
+        expect(fetchJsonImpl.mock.calls.at(-1)[0]).toContain(":2:250.json");
+    });
+
+    test("stops at the first 429 and reports the result as partial", async () => {
+        const onPartial = jest.fn();
+        let calls = 0;
+        const fetchJsonImpl = async () => {
+            calls += 1;
+            if (calls > 3) throw Object.assign(new Error("HTTP 429"), { status: 429 });
+            return { streams: [] };
+        };
+        await fetchEpisodeTorrents("tt1", 2, { fetchJsonImpl, listEpisodes, onPartial, concurrency: 1 });
+        expect(calls).toBe(4);
+        expect(onPartial).toHaveBeenCalledTimes(1);
+    });
+});
+
+test("one film out of a collection is sized per file", async () => {
+    const title = "Eight Film Collection 1080p\nFilm.1.mkv\n👤 5 💾 2 GB ⚙️ X";
+    const [film] = await fetchMovieTorrents("tt1", { fetchJsonImpl: async () => ({ streams: [stream({ title })] }) });
+    expect(film.size).toBe("2 GB/file");
 });

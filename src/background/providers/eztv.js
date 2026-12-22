@@ -53,6 +53,21 @@ export function parseQuality(title) {
     return CANONICAL[raw] ?? raw;
 }
 
+const AIR_DATE = /\b((?:19|20)\d{2})[ .-](0[1-9]|1[0-2])[ .-](0[1-9]|[12]\d|3[01])\b/;
+
+/**
+ * Daily shows arrive as season 0, episode 0 with the air date in the name.
+ * Filing them by year, and by month and day within it, keeps each show apart
+ * and in order.
+ */
+function fromAirDate(row) {
+    if (Number(row.season) || Number(row.episode)) return null;
+    const match = AIR_DATE.exec(row.title ?? "");
+    if (!match) return null;
+    const [, year, month, day] = match;
+    return { season: Number(year), episode: Number(month) * 100 + Number(day), airDate: `${year}-${month}-${day}` };
+}
+
 function normalise(row) {
     return {
         season: Number(row.season) || 0,
@@ -64,21 +79,30 @@ function normalise(row) {
         seeds: Number(row.seeds) || 0,
         peers: Number(row.peers) || 0,
         sizeBytes: Number(row.size_bytes) || 0,
+        ...fromAirDate(row),
     };
 }
 
 /**
  * Fetch every episode torrent for a series, paging until a short page arrives
  * or MAX_PAGES is reached. Rejects on network failure so the caller can report
- * it rather than waiting forever.
+ * it rather than waiting forever. A later page failing keeps the pages already
+ * fetched and calls `onPartial`.
  */
-export async function fetchSeriesTorrents(imdbID, { fetchJsonImpl = fetchJson, maxPages = MAX_PAGES } = {}) {
+export async function fetchSeriesTorrents(imdbID, { fetchJsonImpl = fetchJson, maxPages = MAX_PAGES, onPartial } = {}) {
     const numericId = String(imdbID).replace(/[^0-9]/g, "");
     const collected = [];
 
     for (let page = 1; page <= maxPages; page += 1) {
         const url = `${EZTV_BASE}?limit=${PAGE_SIZE}&imdb_id=${numericId}&page=${page}`;
-        const payload = await fetchJsonImpl(url);
+        let payload;
+        try {
+            payload = await fetchJsonImpl(url);
+        } catch (error) {
+            if (collected.length === 0) throw error;
+            onPartial?.(error);
+            break;
+        }
         const rows = Array.isArray(payload?.torrents) ? payload.torrents : [];
 
         for (const row of rows) {

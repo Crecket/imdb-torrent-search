@@ -149,3 +149,22 @@ test("drops rows whose magnet is a web address", async () => {
     const fetchJsonImpl = async () => ({ torrents: [{ title: "x", magnet_url: "https://evil.example/x.exe" }] });
     await expect(fetchSeriesTorrents("tt1", { fetchJsonImpl })).resolves.toEqual([]);
 });
+
+test("files daily episodes by air date", async () => {
+    const torrents = [
+        { title: "The Daily Show 2026 12 10 Guest 720p", season: "0", episode: "0", magnet_url: "magnet:?a" },
+    ];
+    const [found] = await fetchSeriesTorrents("tt1", { fetchJsonImpl: async () => ({ torrents }) });
+    expect(found).toMatchObject({ season: 2026, episode: 1210, airDate: "2026-12-10" });
+});
+
+test("a later page failing keeps the pages already fetched", async () => {
+    const full = Array.from({ length: 100 }, () => row());
+    const onPartial = jest.fn();
+    const fetchJsonImpl = async (url) => {
+        if (url.endsWith("page=2")) throw new Error("HTTP 502");
+        return { torrents: full };
+    };
+    await expect(fetchSeriesTorrents("tt1", { fetchJsonImpl, onPartial })).resolves.toHaveLength(100);
+    expect(onPartial).toHaveBeenCalledTimes(1);
+});

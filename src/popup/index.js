@@ -6,16 +6,31 @@ const $ = (selector) => document.querySelector(selector);
 
 let toastTimer = null;
 
-function showToast(message, tone = "info") {
+function showToast(message, tone = "info", undo) {
     const host = $(".toast-host");
     host.textContent = message;
     host.dataset.tone = tone;
     host.hidden = false;
 
+    if (undo) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "undo";
+        button.textContent = "Undo";
+        button.addEventListener("click", () => {
+            host.hidden = true;
+            undo();
+        });
+        host.append(" ", button);
+    }
+
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-        host.hidden = true;
-    }, 3000);
+    toastTimer = setTimeout(
+        () => {
+            host.hidden = true;
+        },
+        undo ? 8000 : 3000,
+    );
 }
 
 function renderCustomUrls(customUrls) {
@@ -87,9 +102,12 @@ function editCustomUrls(edit) {
 }
 
 function wireRemoval() {
+    let removedAt = 0;
     $("#custom-links-list").addEventListener("click", (event) => {
         const button = event.target.closest("button.remove");
         if (!button) return;
+        // The next site slides under the pointer, where a double click hits it.
+        if (Date.now() - removedAt < 500) return;
 
         editCustomUrls(async () => {
             if (!button.isConnected) return; // the list changed under this click
@@ -98,10 +116,18 @@ function wireRemoval() {
             const { customUrls } = await getSettings();
             if (!Number.isInteger(index) || index < 0 || index >= customUrls.length) return;
 
-            customUrls.splice(index, 1);
+            const [removed] = customUrls.splice(index, 1);
             await setSetting("customUrls", customUrls);
             renderCustomUrls(customUrls);
-            showToast("Removed your custom site.", "info");
+            removedAt = Date.now();
+            showToast("Removed your custom site.", "info", () =>
+                editCustomUrls(async () => {
+                    const { customUrls: current } = await getSettings();
+                    current.splice(index, 0, removed);
+                    await setSetting("customUrls", current);
+                    renderCustomUrls(current);
+                }),
+            );
         });
     });
 }

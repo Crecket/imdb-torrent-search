@@ -11,7 +11,7 @@ A Chrome extension that displays torrents for IMDb movies and series directly on
 
 ## Develop
 
-Requires Node 20 or newer.
+Requires Node 20.19 or newer.
 
 ```bash
 npm install
@@ -51,8 +51,8 @@ it runs under jsdom without a browser.
 | --------- | ------------------------------- | -------------------------------------------------------- |
 | Torrentio | `torrentio.strem.fun`           | Movies, primary; season packs; series when EZTV fails    |
 | YTS       | `movies-api.accel.li`, `yts.mx` | Movies, fallback only. Raced; often slow or timing out   |
-| EZTV      | `eztvx.to`                      | Series. `eztv.re` 301s here, so both hosts are permitted |
-| Cinemeta  | `v3-cinemeta.strem.io`          | Series fallback: episode list for per-episode Torrentio  |
+| EZTV      | `eztvx.to`                      | Series                                                   |
+| Cinemeta  | `v3-cinemeta.strem.io`          | Series fallback: season list; episodes load per season   |
 | IMDb      | page scrape                     | JSON-LD first, `data-testid` selectors as fallback       |
 
 ## After installing
@@ -80,16 +80,18 @@ clearCache(); // drop cached lookups, keeping settings
 
 Torrent indexes return many near-identical releases, so results are capped:
 three per quality for movies, two per quality for each episode, always the
-best-seeded. Hovering a magnet button shows the full release name, seeders and
+best-seeded, with torrents of just that title ahead of packs that contain it (marked "pack" or "/file"). Hovering a magnet button shows the full release name, seeders and
 size. Series also offer whole-season packs where the index has them.
+
+When EZTV has no answer for a show, the seasons come from Cinemeta and each season's episodes are looked up in Torrentio when it is selected, one request per episode, for at most the newest 60 episodes of that season.
 
 ## Caching
 
 Lookups are cached for an hour in `chrome.storage.local`, then served
 stale-while-revalidate: an expired entry is shown immediately with an
 "Updating..." indicator while it refreshes behind the results. A failed refresh
-keeps the stale data on screen rather than replacing it with an error. At most
-40 entries are kept, oldest evicted first.
+keeps the stale data on screen rather than replacing it with an error. Results from a lookup that
+partly failed are not cached. At most 40 entries are kept, oldest evicted first.
 
 ## Store assets
 

@@ -3,8 +3,9 @@ import { DEFAULTS, getSettings } from "../shared/storage.js";
 import { buildSearchLinks } from "../shared/links.js";
 import { episodesInSeason } from "../shared/seasons.js";
 import logger from "../shared/logger.js";
-import { readImdbId, readPageInfo } from "./imdb-page.js";
+import { isReadablePage, readImdbId, readPageInfo, readParentSeries } from "./imdb-page.js";
 import {
+    MAX_SEASON,
     formatAge,
     renderLinks,
     renderMessage,
@@ -63,17 +64,42 @@ function sections(panel) {
     return { links, status, results };
 }
 
-function buildTable(type, torrents, season) {
-    return type === MESSAGE_TYPES.SERIES
-        ? renderSeriesTable(torrents, { magnetIcon, defaultSeason: season, extraSeason: season })
-        : renderMovieTable(torrents, { magnetIcon });
+/** Put a lookup's results on screen, opened at `season` when one is given. */
+function showResults(slot, type, imdbID, result, season) {
+    if (type !== MESSAGE_TYPES.SERIES) {
+        slot.replaceChildren(renderMovieTable(result.data, { magnetIcon }));
+        return;
+    }
+    slot.replaceChildren(
+        renderSeriesTable(result.data, {
+            magnetIcon,
+            defaultSeason: season,
+            // Season 1 is always offered: a show with only season packs has no
+            // episodes to make a picker from, and packs hang off the picker.
+            extraSeason: season ?? 1,
+            knownSeasons: result.seasons,
+            loadEpisodes: async (wanted) =>
+                (await sendMessage({ type: MESSAGE_TYPES.EPISODES, imdbID, season: wanted })).data,
+        }),
+    );
+    wireSeasonPacks(slot, imdbID, result);
+}
+
+/** What to look up for this page. An episode is found through its show. */
+function readTarget(imdbID) {
+    const info = { ...readPageInfo(document, imdbID), imdbID };
+    if (info.type !== "episode") return info;
+
+    const parent = readParentSeries(document, imdbID);
+    if (!parent) return info;
+    return { type: "series", year: "", ...parent, title: parent.title || info.title };
 }
 
 /**
  * Load whole-season downloads for the season currently selected, and refresh
  * them whenever the viewer switches seasons.
  */
-function wireSeasonPacks(panel, imdbID, torrents) {
+function wireSeasonPacks(panel, imdbID, { data, seasons }) {
     const select = panel.querySelector(".its-season-select");
     if (!select) return;
 
@@ -88,6 +114,12 @@ function wireSeasonPacks(panel, imdbID, torrents) {
     const load = async (season) => {
         const token = (requestToken += 1);
 
+        // Packs are indexed by season number; a year would never match one.
+        if (season > MAX_SEASON) {
+            panel.querySelector(".its-packs")?.remove();
+            return;
+        }
+
         // The whole body is guarded, not just the network call: a render fault
         // here previously escaped as an unhandled rejection and took the
         // season-pack row down silently.
@@ -100,7 +132,8 @@ function wireSeasonPacks(panel, imdbID, torrents) {
                 type: MESSAGE_TYPES.SEASON,
                 imdbID,
                 season,
-                episodeCount: episodesInSeason(torrents, season),
+                episodeCount:
+                    episodesInSeason(data, season) ?? seasons?.find((entry) => entry.season === season)?.count,
             });
 
             // Ignore a response for a season the viewer has already moved off.
@@ -143,8 +176,9 @@ function showLinks(slot, info) {
     );
 }
 
-async function loadResults(imdbID) {
-    const info = { ...readPageInfo(document, imdbID), imdbID };
+async function loadResults(pageID) {
+    const info = readTarget(pageID);
+    const { imdbID } = info;
     logger.debug("page info", info);
 
     const panel = document.getElementById(PANEL_ID);
@@ -163,6 +197,10 @@ async function loadResults(imdbID) {
     const type = info.type === "series" ? MESSAGE_TYPES.SERIES : MESSAGE_TYPES.MOVIE;
 
     slots.status.replaceChildren();
+    if (info.type === "episode") {
+        slots.results.replaceChildren(renderMessage("Open the show's own page to see its torrents."));
+        return;
+    }
     slots.results.replaceChildren(renderMessage("Loading torrents…"));
 
     let cached;
@@ -179,8 +217,12 @@ async function loadResults(imdbID) {
 
     if (document.getElementById(PANEL_ID) !== panel) return; // navigated away mid-request
 
-    slots.results.replaceChildren(buildTable(type, cached.data, undefined));
-    if (type === MESSAGE_TYPES.SERIES) wireSeasonPacks(slots.results, imdbID, cached.data);
+    showResults(slots.results, type, imdbID, cached, info.season);
+
+    if (cached.partial) {
+        slots.status.replaceChildren(renderStatus("Some results could not be loaded.", "error"));
+        return;
+    }
 
     if (!cached.stale) {
         slots.status.replaceChildren(renderStatus(`Updated ${formatAge(Date.now() - cached.fetchedAt)}.`, "fresh"));
@@ -198,9 +240,8 @@ async function loadResults(imdbID) {
         if (document.getElementById(PANEL_ID) !== panel) return;
 
         const hadFocus = document.activeElement?.matches(".its-season-select") ?? false;
-        slots.results.replaceChildren(buildTable(type, fresh.data, selectedSeason(panel)));
+        showResults(slots.results, type, imdbID, fresh, selectedSeason(panel));
         if (hadFocus) slots.results.querySelector(".its-season-select")?.focus({ preventScroll: true });
-        if (type === MESSAGE_TYPES.SERIES) wireSeasonPacks(slots.results, imdbID, fresh.data);
         slots.status.replaceChildren(renderStatus("Updated just now.", "fresh"));
     } catch (error) {
         logger.error(error);
@@ -283,7 +324,7 @@ function syncToPage() {
         teardown();
     }
 
-    if (!imdbID) return;
+    if (!imdbID || !isReadablePage(document, location.pathname)) return;
     mount(imdbID);
 }
 
@@ -324,7 +365,7 @@ async function init() {
                 const imdbID = readImdbId(location.pathname);
                 if (isOpen && imdbID && ("displayLinks" in changes || "customUrls" in changes)) {
                     const panel = document.getElementById(PANEL_ID);
-                    if (panel) showLinks(sections(panel).links, { ...readPageInfo(document, imdbID), imdbID });
+                    if (panel) showLinks(sections(panel).links, readTarget(imdbID));
                 }
             })
             .catch(logger.error);

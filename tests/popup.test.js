@@ -68,3 +68,17 @@ test("only http and https are accepted", async () => {
     await settle();
     expect(store.customUrls).toBeUndefined();
 });
+
+test("a double click removes one site, and undo puts it back in place", async () => {
+    const templates = () => store.customUrls.map((entry) => entry.urlTemplate);
+    for (const host of ["a", "b", "c"]) add(`https://${host}.to/\${name}`);
+    await settle();
+    document.querySelectorAll("button.remove")[1].click();
+    await settle();
+    document.querySelectorAll("button.remove")[1].click();
+    await settle();
+    expect(templates()).toEqual(["https://a.to/${name}", "https://c.to/${name}"]);
+    $(".undo").click();
+    await settle();
+    expect(templates()).toEqual(["https://a.to/${name}", "https://b.to/${name}", "https://c.to/${name}"]);
+});

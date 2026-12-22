@@ -11,7 +11,7 @@
     },
     "content_scripts": [
         {
-            "matches": ["https://*.imdb.com/title/*"],
+            "matches": ["https://*.imdb.com/title/*", "https://*.imdb.com/*/title/*"],
             "css": ["build/content.css"],
             "js": ["build/content.js"],
             "run_at": "document_idle"
@@ -36,8 +36,7 @@
         "https://torrentio.strem.fun/*",
         "https://movies-api.accel.li/*",
         "https://yts.mx/*",
-        "https://eztvx.to/*",
-        "https://eztv.re/*"
+        "https://eztvx.to/*"
     ],
     "web_accessible_resources": [
         {

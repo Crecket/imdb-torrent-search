@@ -184,3 +184,15 @@ describe("base racing", () => {
         );
     });
 });
+
+test("a quick empty mirror does not hide a slower one that has the film", async () => {
+    const movie = { title: "Film", torrents: [{ quality: "720p", hash: "a".repeat(40) }] };
+    const fetchJsonImpl = async (url) => {
+        if (url.startsWith("https://empty")) return { data: { movie_count: 0 } };
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return { data: { movies: [movie] } };
+    };
+    const bases = ["https://empty.test", "https://slow.test"];
+    await expect(fetchMovieTorrents("tt1", { fetchJsonImpl, bases })).resolves.toHaveLength(1);
+    await expect(fetchMovieTorrents("tt1", { fetchJsonImpl, bases, emptyGraceMs: 1 })).resolves.toEqual([]);
+});
