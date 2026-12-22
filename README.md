@@ -29,8 +29,7 @@ npm run release # zips extension/ into releases/
 ```
 
 `extension/build/` is generated and gitignored. `npm run build` also copies the
-version from `package.json` into `extension/manifest.json`, so bump the version
-in one place only.
+version from `package.json` into `extension/manifest.json`. To bump it, run `npm version <x.y.z> --no-git-tag-version`, then `npm run build`, and commit both files plus the lockfile.
 
 ## Layout
 
@@ -40,7 +39,7 @@ in one place only.
 | `src/content/`    | IMDb page reader, renderer, and the injected UI       |
 | `src/popup/`      | Settings UI                                           |
 | `src/shared/`     | Storage, messaging, URL safety, link catalogue        |
-| `tests/`          | Jest suite; `tests/fixtures/` holds saved IMDb markup |
+| `tests/`          | Jest suite; `tests/fixtures/` holds minimal IMDb-like markup |
 
 Everything outside the three entry points (`service-worker.js`,
 `content/index.js`, `popup/index.js`) is free of `chrome.*` at import time, so

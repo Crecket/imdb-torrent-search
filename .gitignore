@@ -4,3 +4,6 @@ releases/*.zip
 coverage
 *.log
 .DS_Store
+*.pem
+*.crx
+.env*

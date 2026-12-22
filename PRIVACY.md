@@ -20,7 +20,7 @@ index APIs so they can return matching results:
 
 | Service                         | What it receives | Purpose                                                    |
 | ------------------------------- | ---------------- | ---------------------------------------------------------- |
-| `torrentio.strem.fun`           | IMDb ID          | Movie and season-pack listings; series episodes (fallback) |
+| `torrentio.strem.fun`           | IMDb ID, plus season and episode numbers for series | Movie and season-pack listings; series episodes (fallback) |
 | `movies-api.accel.li`, `yts.mx` | IMDb ID          | Movie torrent listings (fallback)                          |
 | `eztvx.to`                      | Numeric IMDb ID  | Series torrent listings                                    |
 | `v3-cinemeta.strem.io`          | IMDb ID          | Series episode list, only when EZTV fails or has nothing   |
@@ -36,8 +36,7 @@ immediately on page load if you enable "Show the torrent list automatically".
 Everything is stored locally in `chrome.storage.local` on your own device:
 
 - **Settings** — your two toggles and any custom search URL templates you add.
-- **A results cache** — torrent listings, kept for one hour and capped at 40
-  entries, so revisiting a title does not re-query the APIs.
+- **A results cache** — torrent listings keyed by IMDb ID, so revisiting a title does not wait on the APIs. Listings older than one hour are refreshed when you revisit the title. They are not deleted on a timer: at most 40 are kept, and the oldest are removed as new ones arrive.
 
 None of this is synced or transmitted anywhere. Removing the extension deletes
 all of it. You can clear the cache at any time from the service worker console
@@ -47,6 +46,8 @@ with `clearCache()`.
 
 The search-link buttons are ordinary links. Nothing is sent to those sites
 unless you click one, at which point your browser visits them normally.
+
+If you give a custom site an icon URL, your browser loads that image from its host whenever the links are shown. The page address is not sent with that request.
 
 ## Contact
 

@@ -1,6 +1,7 @@
 import { build, context } from "esbuild";
 import * as sass from "sass";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { watch as watchFiles } from "node:fs";
+import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -58,11 +59,14 @@ async function syncManifestVersion() {
     const file = path.join(root, "extension", "manifest.json");
     const manifest = JSON.parse(await readFile(file, "utf8"));
     if (manifest.version !== pkg.version) {
-        manifest.version = pkg.version;
-        await writeFile(file, JSON.stringify(manifest, null, 4) + "\n");
+        // Replace the one string rather than re-serialising, which reflows the file.
+        const text = await readFile(file, "utf8");
+        await writeFile(file, text.replace(/("version":\s*)"[^"]*"/, `$1"${pkg.version}"`));
     }
 }
 
+// The release zips this folder as it is, so nothing stale may survive in it.
+await rm(outdir, { recursive: true, force: true });
 await syncManifestVersion();
 await buildStyles();
 
@@ -71,6 +75,12 @@ if (watch) {
         const ctx = await context(options);
         await ctx.watch();
     }
+
+    let pending = null;
+    watchFiles(path.join(root, "src", "styles"), () => {
+        clearTimeout(pending);
+        pending = setTimeout(() => buildStyles().catch((error) => console.error(error.message)), 50);
+    });
     console.log("watching…");
 } else {
     await Promise.all(bundles.map((options) => build(options)));

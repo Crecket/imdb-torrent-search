@@ -1,17 +1,21 @@
 /**
  * Live check for the two things the test suite cannot verify offline:
- * the YTS API bases and IMDb's current markup.
+ * the torrent APIs and IMDb's current markup.
  *
  *   node scripts/verify.mjs [tt0111161] [tt0944947]
  *
  * Exits non-zero only when something is actually broken: a movie or series
- * lookup fails, or no YTS base is reachable at all. A single dead base is a
- * warning — the fallback list exists so one host can disappear. IMDb is
+ * lookup fails in every source. A single dead source is a
+ * warning — the fallbacks exist so one host can disappear. IMDb is
  * reported as skipped, since it serves scripted clients a bot interstitial.
  */
-import { YTS_BASES, fetchMovieTorrents } from "../src/background/providers/yts.js";
+import { YTS_BASES, fetchMovieTorrents as fetchYtsMovie } from "../src/background/providers/yts.js";
 import { fetchSeriesTorrents } from "../src/background/providers/eztv.js";
-import { fetchEpisodeTorrents } from "../src/background/providers/torrentio.js";
+import {
+    fetchEpisodeTorrents,
+    fetchMovieTorrents as fetchTorrentioMovie,
+    fetchSeasonPacks,
+} from "../src/background/providers/torrentio.js";
 import { fetchEpisodeList } from "../src/background/providers/cinemeta.js";
 import { fetchJson } from "../src/background/http.js";
 import { readPageInfo } from "../src/content/imdb-page.js";
@@ -48,46 +52,63 @@ for (const base of YTS_BASES) {
         pass(`${base} — movie_count=${payload?.data?.movie_count ?? "?"}`);
     } catch (error) {
         // A dead base is only a warning: the list exists precisely so one host
-        // can disappear without breaking lookups. Losing all of them is fatal,
-        // and the movie lookup below is what actually proves it.
+        // can disappear without breaking lookups, and Torrentio comes first anyway.
         warn(`${base} — ${error.message}`);
     }
 }
-if (reachableBases === 0) fail("no YTS base is reachable");
+if (reachableBases === 0) warn("no YTS base is reachable");
 
-console.log("\nMovie lookup");
-try {
-    const torrents = await fetchMovieTorrents(movieId);
-    if (torrents.length === 0) fail(`${movieId} returned no torrents`);
-    else pass(`${movieId} — ${torrents.length} torrents (${torrents.map((t) => t.quality).join(", ")})`);
-} catch (error) {
-    fail(`${movieId} — ${error.message}`);
-}
-
-console.log("\nSeries lookup");
-try {
-    const torrents = await fetchSeriesTorrents(seriesId, { maxPages: 1 });
-    if (torrents.length === 0) fail(`${seriesId} returned no torrents`);
-    else {
-        const seasons = new Set(torrents.map((t) => t.season));
-        pass(
-            `${seriesId} — ${torrents.length} torrents across seasons ${[...seasons].sort((a, b) => a - b).join(", ")}`,
-        );
+/**
+ * Check every source of one kind. A dead source is a warning because the next
+ * one covers for it; having none left is the failure.
+ */
+async function checkSources(heading, id, sources, describe) {
+    console.log(`\n${heading}`);
+    let working = 0;
+    for (const [name, lookup] of sources) {
+        try {
+            const torrents = await lookup();
+            if (torrents.length === 0) {
+                warn(`${name} — ${id} returned no torrents`);
+                continue;
+            }
+            working += 1;
+            pass(`${name} — ${id}: ${torrents.length} torrents${describe(torrents)}`);
+        } catch (error) {
+            warn(`${name} — ${error.message}`);
+        }
     }
-} catch (error) {
-    fail(`${seriesId} — ${error.message}`);
+    if (working === 0) fail(`no source returned anything for ${id}`);
 }
 
-console.log("\nSeries fallback (Cinemeta + Torrentio)");
-try {
-    // Three episodes are enough to prove the chain without a request per episode.
-    const listEpisodes = async (id) => (await fetchEpisodeList(id)).slice(0, 3);
-    const torrents = await fetchEpisodeTorrents(seriesId, { listEpisodes });
-    if (torrents.length === 0) fail(`${seriesId} returned no episode torrents`);
-    else pass(`${seriesId} — ${torrents.length} torrents for the first three episodes`);
-} catch (error) {
-    fail(`${seriesId} — ${error.message}`);
-}
+await checkSources(
+    "Movie lookup",
+    movieId,
+    [
+        ["Torrentio", () => fetchTorrentioMovie(movieId)],
+        ["YTS", () => fetchYtsMovie(movieId)],
+    ],
+    (torrents) => ` (${[...new Set(torrents.map((t) => t.quality))].join(", ")})`,
+);
+
+await checkSources(
+    "Series lookup",
+    seriesId,
+    [
+        ["EZTV", () => fetchSeriesTorrents(seriesId, { maxPages: 1 })],
+        [
+            "Cinemeta + Torrentio",
+            // Three episodes are enough to prove the chain without a request per episode.
+            () =>
+                fetchEpisodeTorrents(seriesId, {
+                    listEpisodes: async (id) => (await fetchEpisodeList(id)).slice(0, 3),
+                }),
+        ],
+    ],
+    (torrents) => ` across seasons ${[...new Set(torrents.map((t) => t.season))].sort((x, y) => x - y).join(", ")}`,
+);
+
+await checkSources("Season packs", seriesId, [["Torrentio", () => fetchSeasonPacks(seriesId, 1)]], () => "");
 
 console.log("\nIMDb markup");
 for (const [id, expectedType] of [
@@ -139,7 +160,7 @@ for (const [id, expectedType] of [
 if (skipped > 0) {
     console.log(
         "\n  IMDb blocks scripted requests, so its markup can only be checked in a real\n" +
-            "  browser. Open an IMDb title page and paste scripts/diagnose-in-console.js\n" +
+            "  browser. Open an IMDb title page and paste scripts/imdb-probe.js\n" +
             "  into that page's console to verify extraction there.",
     );
 }
