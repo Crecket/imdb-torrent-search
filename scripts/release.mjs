@@ -1,32 +1,21 @@
-import { createWriteStream } from "node:fs";
-import { readFile, mkdir, rm } from "node:fs/promises";
+import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import archiver from "archiver";
+import { zipSync } from "fflate";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+const source = path.join(root, "extension");
 const pkg = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
 
-const releasesDir = path.join(root, "releases");
-await mkdir(releasesDir, { recursive: true });
+const files = {};
+for (const entry of await readdir(source, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || entry.name.startsWith(".") || entry.name.endsWith(".map")) continue;
+    const file = path.join(entry.parentPath ?? entry.path, entry.name);
+    files[path.relative(source, file).split(path.sep).join("/")] = await readFile(file);
+}
 
-const target = path.join(releasesDir, `extension_v${pkg.version}.zip`);
-await rm(target, { force: true });
-
-const output = createWriteStream(target);
-const archive = archiver("zip", { zlib: { level: 9 } });
-
-output.on("close", () => {
-    console.log(`${path.relative(root, target)} — ${(archive.pointer() / 1024).toFixed(1)} kB`);
-});
-
-archive.on("warning", (error) => {
-    if (error.code !== "ENOENT") throw error;
-});
-archive.on("error", (error) => {
-    throw error;
-});
-
-archive.pipe(output);
-archive.glob("**/*", { cwd: path.join(root, "extension"), ignore: ["**/*.map"] });
-await archive.finalize();
+const target = path.join(root, "releases", `extension_v${pkg.version}.zip`);
+await mkdir(path.dirname(target), { recursive: true });
+const zip = zipSync(files, { level: 9 });
+await writeFile(target, zip);
+console.log(`${path.relative(root, target)} — ${(zip.length / 1024).toFixed(1)} kB`);
