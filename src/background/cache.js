@@ -1,3 +1,5 @@
+import { CACHE_PREFIX } from "../shared/storage.js";
+
 /**
  * Stale-while-revalidate cache for torrent lookups.
  *
@@ -13,9 +15,11 @@ export const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
  *  chrome.storage.local is only 10MB without the unlimitedStorage permission. */
 export const MAX_ENTRIES = 40;
 
-const PREFIX = "cache:";
+/** Largest entry stored. An oversized one would push out every other lookup and
+ *  might still not fit; the biggest real series are well under this. */
+export const MAX_ENTRY_BYTES = 2 * 1024 * 1024;
 
-export const cacheKey = (type, imdbID) => `${PREFIX}${type}:${imdbID}`;
+export const cacheKey = (type, imdbID) => `${CACHE_PREFIX}${type}:${imdbID}`;
 
 /** True when an entry is missing or older than the TTL. A timestamp in the
  *  future (system clock moved) counts as fresh rather than permanently stale. */
@@ -42,7 +46,7 @@ export async function readCache(key, storage) {
 async function cacheEntries(area) {
     const all = await area.get(null);
     return Object.entries(all ?? {})
-        .filter(([key]) => key.startsWith(PREFIX))
+        .filter(([key]) => key.startsWith(CACHE_PREFIX))
         .sort((a, b) => (a[1]?.fetchedAt ?? 0) - (b[1]?.fetchedAt ?? 0));
 }
 
@@ -68,6 +72,7 @@ async function setMakingRoom(key, entry, area) {
 /** `extra` holds anything stored beside the torrents, such as a season list. */
 export async function writeCache(key, data, storage, extra) {
     const entry = { ...extra, data, fetchedAt: Date.now() };
+    if (new TextEncoder().encode(JSON.stringify(entry)).length > MAX_ENTRY_BYTES) return entry;
     try {
         await setMakingRoom(key, entry, storageArea(storage));
         await evict(storage);

@@ -21,12 +21,22 @@ function setPage(path, type) {
     })}</script>${HERO}`;
 }
 
+// A script cannot make a trusted click, so the viewer's own is played by
+// calling the button's listener directly.
+const clickListeners = new WeakMap();
+const press = () => clickListeners.get($(ICON))({ isTrusted: true });
+
 const rerenderHero = () => {
     $("#hero").outerHTML = HERO;
 };
 
 beforeAll(async () => {
     jest.spyOn(console, "error").mockImplementation(() => {});
+    const { addEventListener } = HTMLButtonElement.prototype;
+    jest.spyOn(HTMLButtonElement.prototype, "addEventListener").mockImplementation(function (type, listener, options) {
+        if (type === "click") clickListeners.set(this, listener);
+        return addEventListener.call(this, type, listener, options);
+    });
     settings = {};
     respond = async () => ({ ok: true, data: { data: [], fetchedAt: Date.now(), stale: false } });
     global.chrome = {
@@ -66,7 +76,7 @@ beforeEach(async () => {
 
 test("a re-rendered title keeps an open panel open", async () => {
     await open("Movie");
-    $(ICON).click();
+    press();
     await settle();
     rerenderHero();
     await settle();
@@ -78,7 +88,7 @@ test("a re-rendered title does not reopen a panel the viewer closed", async () =
     await changeSettings({ autoShow: true });
     await open("Movie");
     expect($(ICON).getAttribute("aria-expanded")).toBe("true");
-    $(ICON).click();
+    press();
     rerenderHero();
     await settle();
     expect($(ICON).getAttribute("aria-expanded")).toBe("false");
@@ -102,7 +112,7 @@ test("a background refresh keeps the season the viewer jumped to", async () => {
             : Promise.resolve(reply);
     };
     await open("TVSeries");
-    $(ICON).click();
+    press();
     await settle();
     $(".its-season-jump-input").value = "5";
     $(".its-season-jump").dispatchEvent(new Event("submit", { cancelable: true }));
@@ -116,7 +126,7 @@ test("a background refresh keeps the season the viewer jumped to", async () => {
 
 test("changing the links setting does not reload results", async () => {
     await open("Movie");
-    $(ICON).click();
+    press();
     await settle();
     chrome.runtime.sendMessage.mockClear();
     await changeSettings({ displayLinks: false });
@@ -128,7 +138,7 @@ test("changing the links setting does not reload results", async () => {
 test("says so when the extension was updated under an open tab", async () => {
     await open("Movie");
     chrome.runtime.id = undefined;
-    $(ICON).click();
+    press();
     expect($(PANEL).textContent).toContain("Reload this page");
 });
 
@@ -144,7 +154,7 @@ test("an episode page looks up its show, opened at that season", async () => {
          <p data-testid="hero-subnav-bar-season-episode-numbers-section">S2.E4</p>`,
     );
     chrome.runtime.sendMessage.mockClear();
-    $(ICON).click();
+    press();
     await settle();
     expect(chrome.runtime.sendMessage.mock.calls.map(([message]) => message)).toEqual([
         { type: "series", imdbID: "tt0944947" },
@@ -158,8 +168,18 @@ test("a season numbered by year does not ask for season packs", async () => {
     respond = async () => ({ ok: true, data: { data: rows, fetchedAt: Date.now(), stale: false } });
     await open("TVSeries");
     chrome.runtime.sendMessage.mockClear();
-    $(ICON).click();
+    press();
     await settle();
     expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
     expect($(".its-packs")).toBeNull();
+});
+
+test("a script on the page cannot open the panel", async () => {
+    await open("Movie");
+    chrome.runtime.sendMessage.mockClear();
+    $(ICON).click();
+    $(ICON).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await settle();
+    expect($(ICON).getAttribute("aria-expanded")).toBe("false");
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
 });

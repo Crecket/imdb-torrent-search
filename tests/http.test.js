@@ -1,11 +1,8 @@
+/** @jest-environment node */
 import { jest } from "@jest/globals";
 import { fetchJson } from "../src/background/http.js";
 
-const jsonResponse = (body, status = 200) => ({
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => body,
-});
+const jsonResponse = (body, status = 200) => new Response(JSON.stringify(body), { status });
 
 test("returns parsed JSON on success", async () => {
     const fetchImpl = jest.fn(async () => jsonResponse({ hello: "world" }));
@@ -13,12 +10,13 @@ test("returns parsed JSON on success", async () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
 });
 
-test("passes an AbortSignal and omits credentials", async () => {
+test("passes an AbortSignal, omits credentials and refuses redirects", async () => {
     const fetchImpl = jest.fn(async () => jsonResponse({}));
     await fetchJson("https://x.test/a", { fetchImpl });
     const [, init] = fetchImpl.mock.calls[0];
     expect(init.signal).toBeInstanceOf(AbortSignal);
     expect(init.credentials).toBe("omit");
+    expect(init.redirect).toBe("error");
 });
 
 test("throws on 404 and does not retry", async () => {
@@ -60,4 +58,34 @@ test("aborts once the timeout elapses", async () => {
             }),
     );
     await expect(fetchJson("https://x.test/a", { fetchImpl, timeoutMs: 5, retries: 0 })).rejects.toThrow("Aborted");
+});
+
+test("stops reading an oversized response and does not retry it", async () => {
+    let sent = 0;
+    const cancel = jest.fn();
+    const endless = () =>
+        new ReadableStream({
+            pull(controller) {
+                sent += 1;
+                controller.enqueue(new Uint8Array(100).fill(32));
+            },
+            cancel,
+        });
+    const fetchImpl = jest.fn(async () => new Response(endless()));
+    await expect(fetchJson("https://x.test/a", { fetchImpl, maxBytes: 1000 })).rejects.toThrow("too large");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalled();
+    expect(sent).toBeLessThan(20);
+});
+
+test("decodes characters split across chunks", async () => {
+    const bytes = new TextEncoder().encode('{"name":"👤é"}');
+    const body = new ReadableStream({
+        start(controller) {
+            for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+            controller.close();
+        },
+    });
+    const fetchImpl = async () => new Response(body);
+    await expect(fetchJson("https://x.test/a", { fetchImpl })).resolves.toEqual({ name: "👤é" });
 });

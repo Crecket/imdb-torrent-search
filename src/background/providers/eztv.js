@@ -1,5 +1,5 @@
 import { fetchJson } from "../http.js";
-import { isMagnetUrl } from "../../shared/urls.js";
+import { toMagnet } from "../magnet.js";
 
 /** eztv.re now 301s here; requesting the final host directly avoids the redirect. */
 const EZTV_BASE = "https://eztvx.to/api/get-torrents";
@@ -75,7 +75,9 @@ function normalise(row) {
         title: typeof row.title === "string" ? row.title : "",
         quality: parseQuality(row.title),
         source: parseSource(row.title),
-        magnet: row.magnet_url,
+        // Built from the hash rather than taken from magnet_url, which could name
+        // any tracker or peer address for the viewer's torrent client to contact.
+        magnet: toMagnet(row.hash, row.title),
         seeds: Number(row.seeds) || 0,
         peers: Number(row.peers) || 0,
         sizeBytes: Number(row.size_bytes) || 0,
@@ -105,9 +107,9 @@ export async function fetchSeriesTorrents(imdbID, { fetchJsonImpl = fetchJson, m
         }
         const rows = Array.isArray(payload?.torrents) ? payload.torrents : [];
 
-        for (const row of rows) {
-            if (!isMagnetUrl(row?.magnet_url)) continue;
-            collected.push(normalise(row));
+        for (const row of rows.slice(0, PAGE_SIZE)) {
+            const torrent = row && normalise(row);
+            if (torrent?.magnet) collected.push(torrent);
         }
 
         if (rows.length < PAGE_SIZE) break;

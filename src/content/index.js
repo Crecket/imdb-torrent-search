@@ -294,7 +294,10 @@ function mount(imdbID) {
     icon.alt = "";
     button.append(icon);
 
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+        // Opening the panel contacts the torrent sites, so it takes the viewer's
+        // own click: any script on the page can call click() on this button.
+        if (!event.isTrusted) return;
         toggle(imdbID);
         openChoice = isOpen;
     });

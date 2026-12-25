@@ -255,3 +255,15 @@ test("one film out of a collection is sized per file", async () => {
     const [film] = await fetchMovieTorrents("tt1", { fetchJsonImpl: async () => ({ streams: [stream({ title })] }) });
     expect(film.size).toBe("2 GB/file");
 });
+
+test("one broken release does not hide the others", async () => {
+    const streams = [
+        null,
+        stream({ title: 42 }),
+        stream({ title: "Film \ud800 1080p\n👤 5" }),
+        stream({ title: "Film 720p\n👤 5" }),
+    ];
+    const result = await fetchMovieTorrents("tt1", { fetchJsonImpl: async () => ({ streams }) });
+    expect(result.map((torrent) => torrent.quality)).toEqual(["2160p", "1080p", "720p"]);
+    expect(result[1].magnet).toContain("Film%20%EF%BF%BD%201080p");
+});

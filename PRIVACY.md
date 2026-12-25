@@ -49,6 +49,8 @@ unless you click one, at which point your browser visits them normally.
 
 If you give a custom site an icon URL, your browser loads that image from its host whenever the links are shown. The page address is not sent with that request.
 
+The links are part of the IMDb page while the panel is open, so scripts running on that page can read them, including the address of any custom site or icon. Do not put a password, passkey or API token in a custom URL.
+
 ## Contact
 
 Please open an issue on the project's GitHub repository.

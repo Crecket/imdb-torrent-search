@@ -1,5 +1,5 @@
 import { jest } from "@jest/globals";
-import { fetchSeriesTorrents } from "../src/background/providers/series.js";
+import { MAX_SEASONS, countSeasons, fetchSeriesTorrents } from "../src/background/providers/series.js";
 
 const torrent = (season, episode) => ({ season, episode, quality: "1080p", magnet: "magnet:?xt=urn:btih:a", seeds: 1 });
 const fails = (message) => async () => {
@@ -52,4 +52,9 @@ test("returns nothing when every source simply has nothing", async () => {
         data: [],
         seasons: [],
     });
+});
+
+test("limits how many seasons a source can add to the page", () => {
+    const episodes = Array.from({ length: 5000 }, (_, index) => ({ season: index + 1, episode: 1 }));
+    expect(countSeasons(episodes)).toHaveLength(MAX_SEASONS);
 });

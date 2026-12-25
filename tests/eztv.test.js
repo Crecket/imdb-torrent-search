@@ -1,10 +1,13 @@
 import { jest } from "@jest/globals";
+import { toMagnet } from "../src/background/magnet.js";
 import { MAX_PAGES, parseQuality, parseSource, fetchSeriesTorrents } from "../src/background/providers/eztv.js";
 
+const HASH = "a".repeat(40);
+
 const row = (over = {}) => ({
-    hash: "abc",
+    hash: HASH,
     title: "Game of Thrones S01E10 1080p BluRay",
-    magnet_url: "magnet:?xt=urn:btih:abc",
+    magnet_url: `magnet:?xt=urn:btih:${HASH}&tr=http://192.168.0.1/`,
     season: "1",
     episode: "10",
     seeds: 12,
@@ -53,7 +56,7 @@ describe("fetchSeriesTorrents", () => {
             title: "Game of Thrones S01E10 1080p BluRay",
             quality: "1080p",
             source: "BluRay",
-            magnet: "magnet:?xt=urn:btih:abc",
+            magnet: toMagnet(HASH, "Game of Thrones S01E10 1080p BluRay"),
             seeds: 12,
             peers: 0,
             sizeBytes: 1048576,
@@ -103,8 +106,8 @@ describe("fetchSeriesTorrents", () => {
         await expect(fetchSeriesTorrents("tt1", { fetchJsonImpl })).resolves.toEqual([]);
     });
 
-    test("skips rows without a usable magnet", async () => {
-        const fetchJsonImpl = jest.fn(async () => page([row(), row({ magnet_url: "javascript:alert(1)" })]));
+    test("skips rows without a usable hash", async () => {
+        const fetchJsonImpl = jest.fn(async () => page([row(), row({ hash: "abc" }), row({ hash: undefined }), null]));
         await expect(fetchSeriesTorrents("tt1", { fetchJsonImpl })).resolves.toHaveLength(1);
     });
 
@@ -137,7 +140,7 @@ describe("parseSource", () => {
         const fetchJsonImpl = jest.fn(async () =>
             page([
                 row({ title: "Show S01E01 720p HDTV x264" }),
-                row({ title: "Show S01E01 720p WEB-DL x264", magnet_url: "magnet:?xt=urn:btih:def" }),
+                row({ title: "Show S01E01 720p WEB-DL x264", hash: "b".repeat(40) }),
             ]),
         );
         const result = await fetchSeriesTorrents("tt1", { fetchJsonImpl });
@@ -145,15 +148,21 @@ describe("parseSource", () => {
     });
 });
 
-test("drops rows whose magnet is a web address", async () => {
-    const fetchJsonImpl = async () => ({ torrents: [{ title: "x", magnet_url: "https://evil.example/x.exe" }] });
-    await expect(fetchSeriesTorrents("tt1", { fetchJsonImpl })).resolves.toEqual([]);
+test("never passes on the addresses in the site's own magnet link", async () => {
+    const [found] = await fetchSeriesTorrents("tt1", { fetchJsonImpl: async () => page([row()]) });
+    expect(found.magnet).toContain(HASH);
+    expect(found.magnet).not.toContain("192.168.0.1");
+});
+
+test("reads no more rows from a page than it asked for", async () => {
+    const oversized = page(Array.from({ length: 5000 }, () => row()));
+    await expect(
+        fetchSeriesTorrents("tt1", { fetchJsonImpl: async () => oversized, maxPages: 1 }),
+    ).resolves.toHaveLength(100);
 });
 
 test("files daily episodes by air date", async () => {
-    const torrents = [
-        { title: "The Daily Show 2026 12 10 Guest 720p", season: "0", episode: "0", magnet_url: "magnet:?a" },
-    ];
+    const torrents = [{ title: "The Daily Show 2026 12 10 Guest 720p", season: "0", episode: "0", hash: HASH }];
     const [found] = await fetchSeriesTorrents("tt1", { fetchJsonImpl: async () => ({ torrents }) });
     expect(found).toMatchObject({ season: 2026, episode: 1210, airDate: "2026-12-10" });
 });

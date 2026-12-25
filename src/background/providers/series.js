@@ -2,11 +2,17 @@ import { fetchSeriesTorrents as fromEztv } from "./eztv.js";
 import { fetchEpisodeList } from "./cinemeta.js";
 import logger from "../../shared/logger.js";
 
+/** Most seasons offered. The longest-running soaps have about seventy. */
+export const MAX_SEASONS = 200;
+
 /** Episode list to [{ season, count }], in season order. */
 export function countSeasons(episodes) {
     const counts = new Map();
     for (const { season } of episodes) counts.set(season, (counts.get(season) ?? 0) + 1);
-    return [...counts.entries()].sort(([a], [b]) => a - b).map(([season, count]) => ({ season, count }));
+    return [...counts.entries()]
+        .sort(([a], [b]) => a - b)
+        .slice(0, MAX_SEASONS)
+        .map(([season, count]) => ({ season, count }));
 }
 
 /**

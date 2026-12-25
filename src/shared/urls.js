@@ -13,17 +13,13 @@ export function isSafeUrl(value) {
     }
 }
 
-function hasProtocol(value, protocols) {
+export function isHttpUrl(value) {
     try {
-        return protocols.includes(new URL(value.trim()).protocol);
+        return ["http:", "https:"].includes(new URL(value.trim()).protocol);
     } catch {
         return false;
     }
 }
-
-export const isMagnetUrl = (value) => hasProtocol(value, ["magnet:"]);
-
-export const isHttpUrl = (value) => hasProtocol(value, ["http:", "https:"]);
 
 /**
  * Schemes allowed for image sources. Extension-bundled icons arrive as

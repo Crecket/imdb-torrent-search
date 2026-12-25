@@ -20,10 +20,15 @@ const BASE_TIMEOUT_MS = 25000;
 
 const QUALITY_RANK = { "2160p": 5, "1440p": 4, "1080p": 3, "720p": 2, "480p": 1 };
 
+/** Results are limited per quality, so an unrecognised one must not count as a
+ *  quality of its own. */
+const QUALITIES = new Set([...Object.keys(QUALITY_RANK), "3D"]);
+
 function normalise(torrent, title) {
+    const quality = QUALITIES.has(torrent.quality) ? torrent.quality : "unknown";
     return {
-        title: [title, torrent.quality, torrent.type].filter(Boolean).join(" "),
-        quality: torrent.quality ?? "unknown",
+        title: [title, quality !== "unknown" && quality, torrent.type].filter(Boolean).join(" "),
+        quality,
         type: torrent.type ?? "",
         size: torrent.size ?? "",
         sizeBytes: Number(torrent.size_bytes) || 0,
@@ -54,6 +59,7 @@ export async function fetchMovieTorrents(
         if (!movie || !Array.isArray(movie.torrents)) return [];
 
         return movie.torrents
+            .filter(Boolean)
             .map((torrent) => normalise(torrent, movie.title))
             .filter((torrent) => torrent.magnet) // no usable info hash -> unusable entry
             .sort((a, b) => (QUALITY_RANK[b.quality] ?? 0) - (QUALITY_RANK[a.quality] ?? 0));
@@ -72,8 +78,9 @@ export async function fetchMovieTorrents(
                 return torrents;
             }),
         ).catch(() => first);
-        const deadline = new Promise((resolve) => setTimeout(resolve, emptyGraceMs, first));
-        return await Promise.race([withResults, deadline]);
+        let timer;
+        const deadline = new Promise((resolve) => (timer = setTimeout(resolve, emptyGraceMs, first)));
+        return await Promise.race([withResults, deadline]).finally(() => clearTimeout(timer));
     } catch (error) {
         // Promise.any rejects with an AggregateError only when every base failed.
         const reasons = error?.errors?.map((e) => e.message).join("; ") || "no API base reachable";

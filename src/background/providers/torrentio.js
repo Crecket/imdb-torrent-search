@@ -41,7 +41,7 @@ const STATS_MARKER = /[\u{1F464}\u{1F4BE}\u2699]/u;
  * torrent, and 💾 then measures that file rather than the whole download.
  */
 function splitTitle(title) {
-    const lines = String(title ?? "").split("\n");
+    const lines = typeof title === "string" ? title.split("\n") : [];
     const release = lines[0] ?? "";
     const second = lines[1] ?? "";
     return { release, file: second && !STATS_MARKER.test(second) ? second : "" };
@@ -54,7 +54,7 @@ export function parseStream(stream) {
     const magnet = toMagnet(stream?.infoHash, release);
     if (!magnet) return null;
 
-    const title = stream.title ?? "";
+    const title = typeof stream.title === "string" ? stream.title : "";
 
     const seeds = Number(/👤\s*(\d+)/.exec(title)?.[1]) || 0;
     const size = /💾\s*([\d.]+\s*[KMGT]B)/i.exec(title)?.[1] ?? "";
@@ -161,7 +161,7 @@ export async function fetchSeasonPacks(imdbID, season, { fetchJsonImpl = fetchJs
     const streams = Array.isArray(payload?.streams) ? payload.streams : [];
 
     return streams
-        .filter((stream) => isSeasonPack(stream?.title?.split("\n")[0]))
+        .filter((stream) => isSeasonPack(splitTitle(stream?.title).release))
         .map(parseStream)
         .filter(Boolean)
         .map((pack) => withPackSize(pack, episodeCount))
@@ -224,7 +224,7 @@ export async function fetchEpisodeTorrents(
         const streams = Array.isArray(payload?.streams) ? payload.streams : [];
 
         for (const stream of streams) {
-            if (isSeasonPack(stream?.title?.split("\n")[0])) continue;
+            if (isSeasonPack(splitTitle(stream?.title).release)) continue;
             const parsed = parseStream(stream);
             if (!parsed) continue;
             collected.push({

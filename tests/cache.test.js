@@ -1,5 +1,15 @@
+/** @jest-environment node */
 import { jest } from "@jest/globals";
-import { CACHE_TTL_MS, MAX_ENTRIES, cacheKey, isStale, readCache, writeCache, evict } from "../src/background/cache.js";
+import {
+    CACHE_TTL_MS,
+    MAX_ENTRIES,
+    MAX_ENTRY_BYTES,
+    cacheKey,
+    isStale,
+    readCache,
+    writeCache,
+    evict,
+} from "../src/background/cache.js";
 
 function fakeStorage(initial = {}) {
     let store = { ...initial };
@@ -147,4 +157,11 @@ test("a full store drops the oldest lookups to make room, never settings", async
     });
     await writeCache("cache:movie:tt1", [], storage);
     expect(Object.keys(storage._dump()).sort()).toEqual(["autoShow", "cache:movie:new", "cache:movie:tt1"]);
+});
+
+test("an oversized lookup is returned but not stored, and pushes nothing out", async () => {
+    const storage = fakeStorage({ "cache:movie:old": { data: [], fetchedAt: 1 } });
+    const data = [{ title: "x".repeat(MAX_ENTRY_BYTES) }];
+    await expect(writeCache("cache:movie:tt1", data, storage)).resolves.toMatchObject({ data });
+    expect(Object.keys(storage._dump())).toEqual(["cache:movie:old"]);
 });

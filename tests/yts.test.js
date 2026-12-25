@@ -196,3 +196,20 @@ test("a quick empty mirror does not hide a slower one that has the film", async 
     await expect(fetchMovieTorrents("tt1", { fetchJsonImpl, bases })).resolves.toHaveLength(1);
     await expect(fetchMovieTorrents("tt1", { fetchJsonImpl, bases, emptyGraceMs: 1 })).resolves.toEqual([]);
 });
+
+test("an unrecognised quality counts as unknown, so it cannot escape the per-quality limit", async () => {
+    const torrents = [null, "1080p", "3D", "made up 1", "made up 2", undefined].map((quality) => ({
+        hash: "a".repeat(40),
+        quality,
+    }));
+    const result = await fetchMovieTorrents("tt1", { fetchJsonImpl: async () => movieResponse([null, ...torrents]) });
+    expect(result.map((torrent) => torrent.quality)).toEqual([
+        "1080p",
+        "unknown",
+        "3D",
+        "unknown",
+        "unknown",
+        "unknown",
+    ]);
+    expect(result.at(-1).title).toBe("The Matrix");
+});

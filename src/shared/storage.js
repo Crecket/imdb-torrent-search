@@ -6,6 +6,9 @@ export const DEFAULTS = Object.freeze({
 
 const KEYS = Object.keys(DEFAULTS);
 
+/** Every cached lookup is stored under this prefix, beside the settings. */
+export const CACHE_PREFIX = "cache:";
+
 /**
  * Read all settings, applying defaults and discarding the null holes that
  * older versions of the popup left behind in customUrls.
@@ -23,6 +26,16 @@ export async function getSettings() {
     };
 }
 
+/** The cache shares the settings' quota and can be fetched again, so it makes
+ *  way when a setting does not fit. */
 export async function setSetting(key, value) {
-    await chrome.storage.local.set({ [key]: value });
+    const area = chrome.storage.local;
+    try {
+        await area.set({ [key]: value });
+    } catch (error) {
+        const cached = Object.keys(await area.get(null)).filter((name) => name.startsWith(CACHE_PREFIX));
+        if (cached.length === 0) throw error;
+        await area.remove(cached);
+        await area.set({ [key]: value });
+    }
 }

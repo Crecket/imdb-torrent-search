@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import { jest } from "@jest/globals";
 
 const HASH = "a".repeat(40);
@@ -7,7 +8,7 @@ let store;
 let listener;
 let respond;
 
-const reply = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+const reply = (body, status = 200) => new Response(JSON.stringify(body), { status });
 
 beforeAll(async () => {
     jest.spyOn(console, "error").mockImplementation(() => {});
