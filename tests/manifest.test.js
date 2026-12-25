@@ -43,13 +43,16 @@ describe("manifest v3 shape", () => {
         }
     });
 
-    test("uses the object form of web_accessible_resources", () => {
-        expect(Array.isArray(manifest.web_accessible_resources)).toBe(true);
-        for (const entry of manifest.web_accessible_resources) {
-            expect(typeof entry).toBe("object");
-            expect(Array.isArray(entry.resources)).toBe(true);
-            expect(Array.isArray(entry.matches)).toBe(true);
-        }
+    test("exposes no files that would let a page detect the extension", () => {
+        expect(manifest.web_accessible_resources).toBeUndefined();
+    });
+
+    test("asks for no host that is not registered any more", () => {
+        expect(JSON.stringify(manifest)).not.toContain("yts.mx");
+    });
+
+    test("opens the popup page as its options page", () => {
+        expect(manifest.options_ui).toEqual({ page: manifest.action.default_popup, open_in_tab: true });
     });
 
     test("uses the object form of content_security_policy with no remote sources", () => {
@@ -72,7 +75,6 @@ describe("manifest v3 shape", () => {
 
 describe("packaged files", () => {
     const referenced = [
-        ...manifest.web_accessible_resources.flatMap((entry) => entry.resources),
         ...Object.values(manifest.icons),
         ...Object.values(manifest.action.default_icon),
         manifest.action.default_popup,

@@ -14,6 +14,7 @@ beforeAll(async () => {
         storage: {
             local: {
                 get: async () => structuredClone(store),
+                remove: async (keys) => keys.forEach((key) => delete store[key]),
                 set: async (values) => {
                     if (full) throw new Error("QUOTA_BYTES quota exceeded");
                     Object.assign(store, structuredClone(values));
@@ -32,29 +33,59 @@ beforeEach(() => {
     full = false;
 });
 
-function add(urlTemplate, iconUrl = "") {
-    $("#url_template_custom").value = urlTemplate;
-    $("#icon_url_custom").value = iconUrl;
-    $("#custom_torrent_form").dispatchEvent(new Event("submit", { cancelable: true }));
+function add(address) {
+    $("#site-address").value = address;
+    $("#add-site").dispatchEvent(new Event("submit", { cancelable: true }));
 }
 
-test("two quick additions are both kept", async () => {
-    add("https://a.to/${name}");
-    add("https://b.to/${name}");
+function choose(selector, value) {
+    const control = $(selector);
+    if (control.type === "checkbox") control.checked = value;
+    else control.value = value;
+    control.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+const templates = () => store.customUrls.map((entry) => entry.urlTemplate);
+
+test("saves each setting in the form the page reads", async () => {
+    choose("#preferred-quality", "2160p");
+    choose("#max-size", "0");
+    choose("#view", "inline");
+    choose("#auto-show", true);
+    choose("#display-links", false);
     await settle();
-    expect(store.customUrls.map((entry) => entry.urlTemplate)).toEqual([
-        "https://a.to/${name}",
-        "https://b.to/${name}",
-    ]);
+    expect(store).toEqual({
+        preferredQuality: "2160p",
+        maxSizeGB: 0,
+        view: "inline",
+        autoShow: true,
+        displayLinks: false,
+    });
 });
 
-test("a failed save is reported and the checkbox reverts", async () => {
-    full = true;
-    const box = $(".autoshow-torrents-checkbox");
-    box.checked = true;
-    box.dispatchEvent(new Event("change"));
+test("two quick additions are both kept, a repeat is not", async () => {
+    add("https://a.to/?q=test");
+    add("https://b.to/${name}");
+    add("https://a.to/?q=test");
     await settle();
-    expect(box.checked).toBe(false);
+    expect(templates()).toEqual(["https://a.to/?q=${name}", "https://b.to/${name}"]);
+    expect($("#site-error").textContent).toContain("already added");
+});
+
+test("explains an address it cannot use", async () => {
+    add("https://a.to/?q=other");
+    expect($("#site-error").textContent).toContain("does not contain “test”");
+    add("magnet:?dn=${name}");
+    expect($("#site-error").textContent).toContain("https://");
+    await settle();
+    expect(store.customUrls).toBeUndefined();
+});
+
+test("a failed save is reported and the switch reverts", async () => {
+    full = true;
+    choose("#auto-show", true);
+    await settle();
+    expect($("#auto-show").checked).toBe(false);
     expect($(".toast-host").dataset.tone).toBe("error");
 
     add("https://a.to/${name}");
@@ -62,15 +93,17 @@ test("a failed save is reported and the checkbox reverts", async () => {
     expect($(".toast-host").textContent).toBe("Could not save that change.");
 });
 
-test("only http and https are accepted", async () => {
-    add("magnet:?dn=${name}");
-    add("https://a.to/${name}", "magnet:?x");
+test("built-in sites can be switched off and on", async () => {
+    choose('[data-site="tpb"]', false);
+    choose('[data-site="yts"]', false);
     await settle();
-    expect(store.customUrls).toBeUndefined();
+    expect(store.hiddenSites).toEqual(["tpb", "yts"]);
+    choose('[data-site="tpb"]', true);
+    await settle();
+    expect(store.hiddenSites).toEqual(["yts"]);
 });
 
 test("a double click removes one site, and undo puts it back in place", async () => {
-    const templates = () => store.customUrls.map((entry) => entry.urlTemplate);
     for (const host of ["a", "b", "c"]) add(`https://${host}.to/\${name}`);
     await settle();
     document.querySelectorAll("button.remove")[1].click();
@@ -81,4 +114,19 @@ test("a double click removes one site, and undo puts it back in place", async ()
     $(".undo").click();
     await settle();
     expect(templates()).toEqual(["https://a.to/${name}", "https://b.to/${name}", "https://c.to/${name}"]);
+});
+
+test("clears saved lookups and ticks, not settings", async () => {
+    store = { view: "inline", opened: ["x"], "cache:movie:tt1": {} };
+    $("#clear-saved").click();
+    await settle();
+    expect(store).toEqual({ view: "inline" });
+    expect($("#saved-count").textContent).toBe("0 search results, 0 opened downloads");
+});
+
+test("the tabs switch by click and arrow key", () => {
+    $("#tab-sites").click();
+    expect([$("#general").hidden, $("#sites").hidden]).toEqual([true, false]);
+    $("#tab-sites").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
+    expect([$("#general").hidden, $("#sites").hidden]).toEqual([false, true]);
 });

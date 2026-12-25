@@ -21,23 +21,6 @@ export function isHttpUrl(value) {
     }
 }
 
-/**
- * Schemes allowed for image sources. Extension-bundled icons arrive as
- * chrome-extension:// URLs from chrome.runtime.getURL, which the link
- * allow-list above deliberately rejects — an image src is a strictly narrower
- * capability than an href, so it gets its own list rather than widening that one.
- */
-const SAFE_IMAGE_PROTOCOLS = new Set(["http:", "https:", "chrome-extension:", "moz-extension:"]);
-
-export function isSafeImageUrl(value) {
-    if (typeof value !== "string" || value.trim() === "") return false;
-    try {
-        return SAFE_IMAGE_PROTOCOLS.has(new URL(value.trim()).protocol);
-    } catch {
-        return false;
-    }
-}
-
 const PLACEHOLDER = /\$\{(name|year|imdbID)\}/g;
 
 /**
@@ -47,4 +30,22 @@ const PLACEHOLDER = /\$\{(name|year|imdbID)\}/g;
 export function expandTemplate(template, vars = {}) {
     if (typeof template !== "string") return "";
     return template.replace(PLACEHOLDER, (_, key) => vars[key] ?? "");
+}
+
+/**
+ * Turn what the viewer pasted into a template: either one written by hand, or
+ * the address of a search for "test". Null when it is neither.
+ */
+export function toTemplate(input) {
+    const text = String(input ?? "").trim();
+    const isTemplate = expandTemplate(text, { name: "x", year: "1", imdbID: "tt1" }) !== text;
+
+    let template = text;
+    if (!isTemplate) {
+        // Only past the host: "test" can be part of a site's own name.
+        const [, origin, rest] = /^(https?:\/\/[^/?#]+)(.*)$/i.exec(text) ?? [];
+        if (!origin || !/\btest\b/i.test(rest)) return null;
+        template = origin + rest.replace(/\btest\b/i, "${name}");
+    }
+    return isHttpUrl(expandTemplate(template, { name: "test", year: "2000", imdbID: "tt0000001" })) ? template : null;
 }

@@ -8,7 +8,7 @@ import { fetchJson } from "../http.js";
 export const CINEMETA_BASE = "https://v3-cinemeta.strem.io";
 
 /**
- * Every aired episode of a series as { season, episode }, in order. Specials
+ * Every aired episode of a series as { season, episode, name? }, in order. Specials
  * (season 0) and episodes with a future release date are left out: neither
  * has torrents worth a request.
  */
@@ -31,7 +31,10 @@ export async function fetchEpisodeList(imdbID, { fetchJsonImpl = fetchJson, now 
         const key = `${season}:${episode}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        episodes.push({ season, episode });
+        const name = typeof video.name === "string" ? video.name.trim().slice(0, 200) : "";
+        // "Episode 4" is what the page says anyway.
+        const isNamed = name !== "" && !/^episode\s*\d+$/i.test(name);
+        episodes.push({ season, episode, ...(isNamed && { name }) });
     }
 
     return episodes.sort((a, b) => a.season - b.season || a.episode - b.episode);

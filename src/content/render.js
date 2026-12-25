@@ -1,30 +1,79 @@
 import { formatBytes } from "../shared/format.js";
 import { MOVIE_PER_QUALITY, limitPerQuality } from "../shared/limits.js";
-import { isSafeImageUrl, isSafeUrl } from "../shared/urls.js";
-
-export { formatBytes, limitPerQuality };
+import {
+    QUALITIES,
+    compareVersions,
+    pickBest,
+    qualityKey,
+    qualityLabel,
+    qualityRank,
+    releaseTags,
+} from "../shared/releases.js";
+import { isSafeUrl } from "../shared/urls.js";
 
 /**
  * Every node here is built with createElement and filled with textContent.
  * The MV2 implementation concatenated API and user strings into innerHTML,
  * which let an EZTV episode title or a user-supplied icon URL execute script
  * in the content-script context.
+ *
+ * Nothing here listens for events: a control names what it does in
+ * `data-action` and `data-value`, and the panel handles them in one place.
  */
 
-const QUALITY_RANK = { "8K": 6, "4K": 5, "2160p": 5, "1440p": 4, "1080p": 3, "720p": 2, "480p": 1, "360p": 0 };
+const GB = 1024 ** 3;
 
-function el(tag, { text, className, attrs } = {}) {
+function el(tag, { text, className, attrs, action, value } = {}, ...children) {
     const node = document.createElement(tag);
     if (className) node.className = className;
     if (text !== undefined) node.textContent = String(text);
-    for (const [key, value] of Object.entries(attrs ?? {})) node.setAttribute(key, value);
+    for (const [key, attribute] of Object.entries(attrs ?? {})) node.setAttribute(key, attribute);
+    if (action) node.dataset.action = action;
+    if (value !== undefined) node.dataset.value = String(value);
+    node.append(...children.filter(Boolean));
     return node;
 }
 
-/**
- * Tooltip text for a magnet link. A season can list "720p" three times over, so
- * the release name is the only thing that tells those entries apart.
- */
+const SVG = "http://www.w3.org/2000/svg";
+const ICONS = {
+    magnet: ["M6.5 8.5V13a5.5 5.5 0 0 0 11 0V8.5M6.5 3v3.5M17.5 3v3.5"],
+    copy: ["M9 11a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2z", "M5 15V5a1 1 0 0 1 1-1h9"],
+    close: ["M6 6l12 12M18 6L6 18"],
+    settings: ["M4 7h10M18 7h2M4 17h2M10 17h10", "M14 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0M6 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0"],
+    refresh: ["M20 11a8 8 0 1 0-2 6M20 5v6h-6"],
+    expand: ["M6 9l6 6 6-6"],
+    done: ["M5 12l5 5 9-10"],
+};
+
+export function icon(name) {
+    const svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", `its-icon its-icon-${name}`);
+    for (const d of ICONS[name]) {
+        const path = document.createElementNS(SVG, "path");
+        path.setAttribute("d", d);
+        svg.append(path);
+    }
+    return svg;
+}
+
+export function iconButton(name, label, action, value, attrs) {
+    return el(
+        "button",
+        {
+            className: "its-icon-button",
+            attrs: { type: "button", "aria-label": label, title: label, ...attrs },
+            action,
+            value,
+        },
+        icon(name),
+    );
+}
+
+const sizeOf = (torrent) => torrent.size || formatBytes(torrent.sizeBytes);
+
+/** Tooltip for a download: the release name and what is known about it. */
 export function describeTorrent(torrent) {
     if (!torrent) return "";
 
@@ -33,7 +82,7 @@ export function describeTorrent(torrent) {
 
     // An estimated pack size says what it was estimated from, so nobody has to
     // guess whether "~12 GB" is the download or one episode.
-    const size = torrent.size || formatBytes(torrent.sizeBytes);
+    const size = sizeOf(torrent);
     if (size && torrent.sizeIsEstimate && torrent.episodes) {
         parts.push(`${size} (${torrent.episodes} × ${formatBytes(torrent.episodeSizeBytes)})`);
     } else if (size) {
@@ -47,70 +96,201 @@ export function describeTorrent(torrent) {
     return parts.length > 0 ? `${name}\n${parts.join(" · ")}` : name;
 }
 
-function magnetLink(magnet, iconUrl, label, tooltip) {
-    if (!isSafeUrl(magnet)) return null;
-
-    const attrs = { href: magnet, rel: "noopener noreferrer" };
-    if (tooltip) attrs.title = tooltip;
-
-    const anchor = el("a", { attrs });
-    if (isSafeImageUrl(iconUrl)) {
-        anchor.append(el("img", { className: "its-magnet", attrs: { src: iconUrl, alt: "" } }));
-    }
-    if (label) anchor.append(el("span", { text: label }));
-    return anchor;
-}
-
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-const plural = (value, noun) => `${value} ${noun}${value === 1 ? "" : "s"} ago`;
+const plural = (value, noun) => `${value} ${noun}${value === 1 ? "" : "s"}`;
 
 /** Human-readable age for a cached result. */
 export function formatAge(ms) {
     if (!Number.isFinite(ms) || ms < MINUTE) return "just now";
-    if (ms < HOUR) return plural(Math.floor(ms / MINUTE), "minute");
-    if (ms < DAY) return plural(Math.floor(ms / HOUR), "hour");
-    return plural(Math.floor(ms / DAY), "day");
+    if (ms < HOUR) return `${plural(Math.floor(ms / MINUTE), "minute")} ago`;
+    if (ms < DAY) return `${plural(Math.floor(ms / HOUR), "hour")} ago`;
+    return `${plural(Math.floor(ms / DAY), "day")} ago`;
 }
 
-/** A one-line status strip above the results (updating, cache age, refresh failure). */
-export function renderStatus(text, tone = "info") {
-    const node = el("div", { className: "its-status", text: text ?? "" });
-    node.dataset.tone = tone;
-    return node;
+export function renderMessage(text, retry) {
+    return el(
+        "div",
+        { className: "its-message" },
+        el("p", { text }),
+        retry &&
+            el("button", { className: "its-text-button", text: "Try again", attrs: { type: "button" }, action: retry }),
+    );
 }
 
-/** Qualities we could not parse out of a release name. */
-const UNKNOWN_QUALITY = new Set(["unknown", "", undefined, null]);
-
-export function isUnknownQuality(quality) {
-    return UNKNOWN_QUALITY.has(quality);
-}
-
-/**
- * Hoverable info marker carrying the full release name.
- *
- * Shown when the quality could not be parsed, where the table would otherwise
- * say "unknown" with nothing to identify the release. Focusable so the tooltip
- * is reachable without a mouse.
- */
-export function renderInfoIcon(text) {
-    if (!text) return null;
+function seeders(count = 0, withWord = false) {
+    const level = count >= 100 ? "high" : count >= 20 ? "medium" : "low";
     const node = el("span", {
-        className: "its-info",
-        text: "i",
-        attrs: { title: text, "aria-label": text, tabindex: "0", role: "note" },
+        className: "its-seeders",
+        text: withWord ? plural(count, "seeder") : count,
+        attrs: { title: plural(count, "seeder") },
     });
+    node.dataset.level = level;
     return node;
 }
 
-export function renderMessage(text) {
-    return el("p", { className: "its-message", text });
+/** A link that hands the magnet to the torrent app; ticked once used. */
+function downloadLink(torrent, { id, opened, label, text }) {
+    if (!isSafeUrl(torrent?.magnet)) return null;
+    const isOpened = opened.has(id);
+    return el(
+        "a",
+        {
+            className: `${text ? "its-main-button" : "its-square-button"}${isOpened ? " its-opened" : ""}`,
+            attrs: {
+                href: torrent.magnet,
+                rel: "noopener noreferrer",
+                title: describeTorrent(torrent),
+                ...(!text && { "aria-label": isOpened ? `${label} (opened before)` : label }),
+            },
+            action: "open",
+            value: id,
+        },
+        icon(isOpened ? "done" : "magnet"),
+        text && el("span", { text: isOpened ? "Open again" : text }),
+    );
 }
 
-/** Group a flat EZTV torrent list into seasons and episodes, numerically sorted. */
+function choices(name, options, selected, action) {
+    return el(
+        "div",
+        { className: `its-choices its-${action}`, attrs: { role: "group", "aria-label": name } },
+        ...options.map(({ value, text }) =>
+            el("button", {
+                text,
+                attrs: { type: "button", "aria-pressed": String(value === selected) },
+                action,
+                value,
+            }),
+        ),
+    );
+}
+
+export const renderQualities = (selected) =>
+    choices(
+        "Quality",
+        QUALITIES.map((value) => ({ value, text: qualityLabel(value) })),
+        selected,
+        "quality",
+    );
+
+/** The recommended download, large, with its one main button. */
+function card({ heading, torrent, reason, id, opened }) {
+    return el(
+        "section",
+        { className: "its-best" },
+        el(
+            "p",
+            { className: "its-best-title" },
+            el("strong", { text: heading }),
+            el("span", { className: "its-best-size", text: sizeOf(torrent) }),
+        ),
+        el("p", { className: "its-best-reason" }, el("span", { text: reason }), seeders(torrent.seeds, true)),
+        el("p", { className: "its-release", text: torrent.title ?? "" }),
+        el(
+            "div",
+            { className: "its-actions" },
+            downloadLink(torrent, { id, opened, text: "Open in torrent app" }),
+            el(
+                "button",
+                {
+                    className: "its-square-button",
+                    attrs: { type: "button", "aria-label": "Copy magnet link", title: "Copy magnet link" },
+                    action: "copy",
+                    value: torrent.magnet,
+                },
+                icon("copy"),
+            ),
+        ),
+    );
+}
+
+function reasonFor(torrent, { quality, maxSizeGB }) {
+    const label = qualityLabel(quality);
+    if (!torrent.seeds) return "Nobody is sharing this right now";
+    if (torrent.foreign) return "Only dubbed or foreign versions found";
+    if (qualityKey(torrent.quality) !== quality) return `No suitable ${label} version, so the closest`;
+    if (maxSizeGB > 0 && torrent.sizeBytes > maxSizeGB * GB) return `No ${label} version under ${maxSizeGB} GB`;
+    if (torrent.sizeIsPerFile) return `Most seeded ${label}, inside a larger torrent`;
+    return maxSizeGB > 0 ? `Most seeded ${label} under ${maxSizeGB} GB` : `Most seeded ${label}`;
+}
+
+const heading = (text, count) =>
+    el("h2", { className: "its-heading" }, el("span", { text }), el("span", { text: count }));
+
+const infoHash = (magnet) => /btih:([0-9a-f]{40})/i.exec(magnet ?? "")?.[1].toLowerCase() ?? magnet;
+
+export const movieId = (imdbID, torrent) => `${imdbID}:${infoHash(torrent.magnet)}`;
+export const episodeId = (imdbID, season, episode) => `${imdbID}:${season}:${episode}`;
+export const packId = (imdbID, season) => `${imdbID}:${season}:pack`;
+
+/** Versions listed before "Show more". */
+const FIRST_VERSIONS = 5;
+
+export function renderMovie(torrents, { imdbID, quality, maxSizeGB = 0, opened = new Set(), showAll = false }) {
+    const usable = (torrents ?? []).filter((torrent) => isSafeUrl(torrent?.magnet));
+    if (usable.length === 0) return [renderMessage("No torrents were found. You can still search the sites below.")];
+
+    const best = pickBest(usable, { quality, maxBytes: maxSizeGB > 0 ? maxSizeGB * GB : Infinity });
+    const others = limitPerQuality(
+        usable.filter((torrent) => torrent !== best),
+        MOVIE_PER_QUALITY,
+    ).sort(compareVersions(quality));
+    const shown = showAll ? others : others.slice(0, FIRST_VERSIONS);
+
+    return [
+        renderQualities(quality),
+        card({
+            heading: qualityLabel(best.quality),
+            torrent: best,
+            reason: reasonFor(best, { quality, maxSizeGB }),
+            id: movieId(imdbID, best),
+            opened,
+        }),
+        others.length > 0 && heading("Other versions", others.length),
+        others.length > 0 &&
+            el(
+                "ul",
+                { className: "its-list" },
+                ...shown.map((torrent) =>
+                    el(
+                        "li",
+                        { className: "its-version", attrs: { title: torrent.title ?? "" } },
+                        el("strong", { text: qualityLabel(torrent.quality) }),
+                        el(
+                            "div",
+                            { className: "its-details" },
+                            el("span", { text: sizeOf(torrent) || "Unknown size" }),
+                            // An unrecognised quality leaves only the name to go on.
+                            el("span", {
+                                className: "its-tags",
+                                text:
+                                    releaseTags(torrent).join(" · ") ||
+                                    (qualityKey(torrent.quality) === "unknown" ? torrent.title : ""),
+                            }),
+                        ),
+                        seeders(torrent.seeds),
+                        downloadLink(torrent, {
+                            id: movieId(imdbID, torrent),
+                            opened,
+                            label: `Open ${torrent.title || qualityLabel(torrent.quality)}`,
+                        }),
+                    ),
+                ),
+            ),
+        others.length > FIRST_VERSIONS &&
+            el("button", {
+                className: "its-text-button",
+                text: showAll ? "Show fewer" : `Show ${others.length - FIRST_VERSIONS} more`,
+                attrs: { type: "button" },
+                action: "more",
+            }),
+    ].filter(Boolean);
+}
+
+/** Group a flat torrent list into seasons and episodes, numerically sorted. */
 export function groupEpisodes(torrents) {
     const seasons = new Map();
 
@@ -134,357 +314,234 @@ export function groupEpisodes(torrents) {
                 .sort((a, b) => a.episode - b.episode)
                 .map((entry) => ({
                     ...entry,
-                    // Best quality first, best-seeded within a quality, then
-                    // capped so one episode cannot list 60 near-identical releases.
-                    torrents: limitPerQuality(
-                        entry.torrents.sort(
-                            (a, b) =>
-                                (QUALITY_RANK[b.quality] ?? -1) - (QUALITY_RANK[a.quality] ?? -1) ||
-                                (b.seeds ?? 0) - (a.seeds ?? 0),
-                        ),
+                    torrents: entry.torrents.sort(
+                        (a, b) => qualityRank(b.quality) - qualityRank(a.quality) || (b.seeds ?? 0) - (a.seeds ?? 0),
                     ),
                 })),
         }));
-}
-
-export function renderMovieTable(allTorrents, { magnetIcon, perQuality = MOVIE_PER_QUALITY } = {}) {
-    if (!allTorrents || allTorrents.length === 0) return renderMessage("No direct torrents were found.");
-
-    const torrents = limitPerQuality(allTorrents, perQuality);
-    const showSource = torrents.some((torrent) => torrent.source);
-
-    const table = el("table", { className: "its-table its-movies" });
-    const head = el("thead");
-    const headRow = el("tr");
-    for (const heading of ["Quality", "Size", "Seeds", ...(showSource ? ["Source"] : []), ""]) {
-        headRow.append(el("th", { text: heading }));
-    }
-    head.append(headRow);
-
-    const body = el("tbody");
-    for (const torrent of torrents) {
-        const row = el("tr");
-
-        const qualityCell = el("td", { className: "its-quality" });
-        qualityCell.append(el("span", { text: torrent.quality ?? "" }));
-        if (isUnknownQuality(torrent.quality)) {
-            const info = renderInfoIcon(torrent.title);
-            if (info) qualityCell.append(info);
-        }
-        row.append(qualityCell);
-        row.append(el("td", { text: torrent.size ?? "" }));
-
-        const peersCell = el("td");
-        peersCell.append(el("span", { className: "its-seeds", text: torrent.seeds ?? 0 }));
-        if (torrent.peers) {
-            peersCell.append(document.createTextNode(" / "));
-            peersCell.append(el("span", { className: "its-peers", text: torrent.peers }));
-        }
-        row.append(peersCell);
-
-        if (showSource) row.append(el("td", { className: "its-source", text: torrent.source ?? "" }));
-
-        // A labelled button, not a bare 14px icon: the old icon-only cell was
-        // effectively invisible against the panel background.
-        const downloadCell = el("td", { className: "its-download" });
-        const link = magnetLink(torrent.magnet, magnetIcon, "Magnet", describeTorrent(torrent));
-        if (link) {
-            link.classList.add("its-button");
-            downloadCell.append(link);
-        }
-        row.append(downloadCell);
-
-        body.append(row);
-    }
-
-    table.append(head, body);
-    return table;
 }
 
 /** Anything above this is a year, as used for daily shows. */
 export const MAX_SEASON = 99;
 
 /**
- * Every season the picker should offer.
- *
- * The episode index (EZTV) can miss a season entirely while a whole-season pack
- * still exists for it, so gaps are filled in rather than skipped: a season
- * absent from the dropdown is a season the viewer cannot reach at all.
- * `extraSeason` extends the range when the viewer asks for a season past the
- * last one with episodes. It is deliberately not read from IMDb's markup: the
- * season count only lives in their internal Next.js payload, which is theirs
- * to rename at will.
+ * Every season the picker should offer: those with torrents, those Cinemeta
+ * names (`known`, as [{ season, count }]) and `extra`, the one asked for.
+ * Gaps are filled in rather than skipped, since a season that is not offered
+ * cannot be reached at all, except between years.
  */
-export function seasonOptions(grouped, extraSeason) {
-    const byNumber = new Map(grouped.map((entry) => [entry.season, entry]));
-
-    // Gaps are only filled up to MAX_SEASON: shows numbered by year would
-    // otherwise add two thousand empty options.
-    const highest = Math.max(
-        ...[...byNumber.keys()].filter((n) => n <= MAX_SEASON),
-        Number.isFinite(extraSeason) ? extraSeason : 0,
-        0,
-    );
-    if (highest < 1) return grouped;
-
-    const options = [];
-    for (let season = 1; season <= highest; season += 1) {
-        options.push(byNumber.get(season) ?? { season, episodes: [] });
-    }
-
-    // Keep any oddity the loop would drop, e.g. a season 0 of specials.
-    for (const entry of grouped) {
-        if (entry.season < 1) options.unshift(entry);
-        if (entry.season > MAX_SEASON) options.push(entry);
-    }
-
-    return options;
+export function listSeasons(grouped, known = [], extra) {
+    const present = [...grouped.map(({ season }) => season), ...known.map(({ season }) => season)];
+    const numbered = [...present, Number.isFinite(extra) ? extra : 0].filter((season) => season <= MAX_SEASON);
+    const highest = Math.max(0, ...numbered);
+    const filled = Array.from({ length: highest }, (_, index) => index + 1);
+    return [...new Set([...present, ...filled])].sort((a, b) => a - b);
 }
 
-const episodeCount = (count) => `${count} episode${count === 1 ? "" : "s"}`;
+const seasonText = (season) => (season === 0 ? "Specials" : season > MAX_SEASON ? String(season) : `Season ${season}`);
 
-/**
- * `knownSeasons` ([{ season, count }]) names seasons whose episodes are not
- * loaded, and `loadEpisodes(season)` fetches one season's torrents when an
- * empty season is selected.
- */
-export function renderSeriesTable(
-    torrents,
-    { magnetIcon, defaultSeason, extraSeason, knownSeasons = [], loadEpisodes } = {},
-) {
-    const grouped = groupEpisodes(torrents ?? []);
-    for (const { season, count } of knownSeasons) {
-        const entry = grouped.find((candidate) => candidate.season === season);
-        if (entry) entry.count = count;
-        else grouped.push({ season, episodes: [], count });
+/** Seasons shown as buttons; a longer list becomes a menu. */
+const MAX_SEASON_BUTTONS = 4;
+
+function seasonPicker(seasons, selected) {
+    if (seasons.length <= MAX_SEASON_BUTTONS) {
+        return choices(
+            "Season",
+            seasons.map((value) => ({ value, text: seasonText(value) })),
+            selected,
+            "season",
+        );
     }
-    grouped.sort((a, b) => a.season - b.season);
-    const seasons = seasonOptions(grouped, extraSeason);
-    if (seasons.length === 0) return renderMessage("No direct torrents were found.");
+    const select = el(
+        "select",
+        { className: "its-select", attrs: { "aria-label": "Season" }, action: "season" },
+        ...seasons.map((season) => el("option", { text: seasonText(season), attrs: { value: String(season) } })),
+    );
+    select.value = String(selected);
+    return el("div", { className: "its-select-wrap" }, select);
+}
 
-    const container = el("div", { className: "its-series" });
+function renderPack({ imdbID, season, quality, packs, opened }) {
+    if (!packs) return null;
+    if (packs.status === "loading" && !packs.data)
+        return el("p", { className: "its-note", text: "Looking for whole seasons…" });
+    if (packs.status === "error") {
+        return el("p", { className: "its-note", text: "Whole-season downloads could not be loaded." });
+    }
 
-    // A long-running show can carry thousands of torrents across 8+ seasons.
-    // Rendering all of them at once is unusable, so one season is shown at a
-    // time and the rest are a select away.
-    const picker = el("div", { className: "its-season-picker" });
-    const label = el("span", { className: "its-season-label", text: "Season" });
+    const usable = packs.data.filter((pack) => isSafeUrl(pack?.magnet));
+    // A pack of several seasons is a far larger download than was asked for.
+    const single = usable.filter((pack) => !pack.multiSeason);
+    const best = pickBest(single, { quality }) ?? pickBest(usable, { quality });
+    if (!best) return el("p", { className: "its-note", text: "No whole-season download was found." });
 
-    const wrap = el("div", { className: "its-select-wrap" });
-    const select = el("select", { className: "its-season-select", attrs: { "aria-label": "Season" } });
+    const label = qualityLabel(best.quality);
+    return card({
+        heading: best.multiSeason ? "Several seasons" : `Whole ${seasonText(season).toLowerCase()}`,
+        torrent: best,
+        reason: best.foreign
+            ? `${label}, dubbed or foreign`
+            : qualityKey(best.quality) === "unknown"
+              ? "Unknown quality"
+              : label,
+        id: packId(imdbID, season),
+        opened,
+    });
+}
 
-    const optionText = ({ season, episodes, count }) => {
-        const total = Math.max(episodes.length, count ?? 0);
-        return total === 0 ? String(season) : `${season} — ${episodeCount(total)}`;
-    };
-    const fillOptions = () =>
-        select.replaceChildren(
-            ...seasons.map((entry) =>
-                el("option", { text: optionText(entry), attrs: { value: String(entry.season) } }),
+function renderEpisode(entry, { imdbID, season, quality, opened, isExpanded, isLoading }) {
+    const id = episodeId(imdbID, season, entry.episode);
+    const best = pickBest(entry.torrents, { quality });
+    const airDate = entry.torrents[0]?.airDate;
+    const name = entry.name ?? airDate ?? (entry.episode === 0 ? "Special" : `Episode ${entry.episode}`);
+    const number = el("span", { className: "its-number", text: airDate ? "" : entry.episode });
+
+    if (!best) {
+        return el(
+            "li",
+            { className: "its-episode its-missing" },
+            number,
+            el(
+                "div",
+                { className: "its-details" },
+                el("strong", { text: name }),
+                el("span", { className: "its-tags", text: isLoading ? "Searching…" : "No torrents found" }),
             ),
         );
-    fillOptions();
+    }
 
-    // Default to the most recent season that actually has episodes; falling on
-    // an empty one would show a blank table for no reason.
-    const withEpisodes = seasons.filter((entry) => entry.episodes.length > 0 || entry.count > 0);
-    const initial = seasons.some((entry) => entry.season === defaultSeason)
-        ? defaultSeason
-        : (withEpisodes[withEpisodes.length - 1] ?? seasons[seasons.length - 1]).season;
-    select.value = String(initial);
+    const others = entry.torrents.filter((torrent) => torrent !== best).sort(compareVersions(quality));
+    const facts = [
+        qualityLabel(best.quality),
+        sizeOf(best),
+        best.sizeIsPerFile && "inside a pack",
+        best.foreign && "dubbed",
+    ];
 
-    wrap.append(select);
-    picker.append(label, wrap);
-
-    // Seasons past the last indexed one are only reachable if the viewer can
-    // ask for them: the episode index does not know they exist, and IMDb only
-    // exposes the count in internal markup we will not depend on.
-    const jump = el("form", { className: "its-season-jump" });
-    const jumpInput = el("input", {
-        className: "its-season-jump-input",
-        attrs: {
-            type: "number",
-            min: "1",
-            max: String(MAX_SEASON),
-            step: "1",
-            placeholder: "#",
-            "aria-label": "Check another season",
-        },
-    });
-    const jumpButton = el("button", { text: "Check", attrs: { type: "submit" } });
-    jump.append(jumpInput, jumpButton);
-
-    jump.addEventListener("submit", (event) => {
-        event.preventDefault();
-        const wanted = Number(jumpInput.value);
-        if (!Number.isInteger(wanted) || wanted < 1 || wanted > MAX_SEASON) return;
-
-        if (!seasons.some((entry) => entry.season === wanted)) {
-            seasons.push({ season: wanted, episodes: [] });
-            seasons.sort((a, b) => a.season - b.season);
-            fillOptions();
-        }
-
-        select.value = String(wanted);
-        select.dispatchEvent(new Event("change", { bubbles: true }));
-        jumpInput.value = "";
-    });
-
-    picker.append(jump);
-
-    const total = seasons.reduce((sum, entry) => sum + Math.max(entry.episodes.length, entry.count ?? 0), 0);
-    picker.append(
-        el("span", {
-            className: "its-total",
-            text: `${total} episodes across ${seasons.length} season${seasons.length === 1 ? "" : "s"}`,
-        }),
+    return el(
+        "li",
+        { className: `its-episode${opened.has(id) ? " its-seen" : ""}` },
+        number,
+        el(
+            "div",
+            { className: "its-details" },
+            el("strong", { text: name }),
+            el(
+                "span",
+                { className: "its-tags" },
+                el("span", { text: facts.filter(Boolean).join(" · ") }),
+                seeders(best.seeds),
+            ),
+        ),
+        others.length > 0
+            ? iconButton("expand", `Other versions of ${name}`, "expand", entry.episode, {
+                  "aria-expanded": String(isExpanded),
+              })
+            : el("span"),
+        downloadLink(best, { id, opened, label: `Open ${name}` }),
+        isExpanded &&
+            el(
+                "ul",
+                { className: "its-others" },
+                ...others.map((torrent) =>
+                    el(
+                        "li",
+                        {},
+                        el(
+                            "a",
+                            {
+                                attrs: {
+                                    href: torrent.magnet,
+                                    rel: "noopener noreferrer",
+                                    title: describeTorrent(torrent),
+                                },
+                                action: "open",
+                                value: id,
+                            },
+                            el("span", {
+                                text: [qualityLabel(torrent.quality), sizeOf(torrent), ...releaseTags(torrent)]
+                                    .filter(Boolean)
+                                    .join(" · "),
+                            }),
+                            seeders(torrent.seeds),
+                        ),
+                    ),
+                ),
+            ),
     );
-
-    const table = el("table", { className: "its-table" });
-    const body = el("tbody");
-    table.append(body);
-
-    const paintNote = (text) => {
-        const row = el("tr", { className: "its-empty-season" });
-        row.append(el("td", { text, attrs: { colspan: "3" } }));
-        body.replaceChildren(row);
-    };
-
-    const load = async (entry) => {
-        paintNote("Loading episodes…");
-        const isCurrent = () => Number(select.value) === entry.season;
-        try {
-            const rows = await loadEpisodes(entry.season);
-            entry.loaded = true;
-            entry.episodes = groupEpisodes(rows).find((group) => group.season === entry.season)?.episodes ?? [];
-            const option = [...select.options].find((candidate) => candidate.value === String(entry.season));
-            if (option) option.textContent = optionText(entry);
-            if (isCurrent()) paint(entry.season);
-        } catch (error) {
-            // Not marked as loaded, so selecting the season again retries.
-            if (isCurrent()) paintNote(`Could not load episodes: ${error.message}`);
-        }
-    };
-
-    const paint = (season) => {
-        const entry = seasons.find((candidate) => candidate.season === season) ?? seasons[0];
-        const rows = [];
-
-        if (entry.episodes.length === 0) {
-            if (loadEpisodes && !entry.loaded) load(entry);
-            else paintNote("No individual episodes indexed for this season. Any season pack is shown above.");
-            return;
-        }
-
-        const headRow = el("tr", { className: "its-subhead" });
-        for (const heading of ["Ep", "Title", "Quality"]) headRow.append(el("th", { text: heading }));
-        rows.push(headRow);
-
-        for (const episode of entry.episodes) {
-            const row = el("tr");
-            row.append(el("td", { text: episode.torrents[0]?.airDate?.slice(5) ?? episode.episode }));
-            row.append(el("td", { text: episode.torrents[0]?.title ?? "" }));
-
-            const qualityCell = el("td", { className: "its-qualities" });
-            episode.torrents.forEach((torrent, index) => {
-                const link = magnetLink(
-                    torrent.magnet,
-                    magnetIcon,
-                    torrent.quality ?? "download",
-                    describeTorrent(torrent),
-                );
-                if (!link) return;
-                link.classList.add("its-button");
-                const tags = [torrent.source, torrent.sizeIsPerFile && "pack"].filter(Boolean).join(" · ");
-                if (tags) link.append(el("span", { className: "its-src", text: tags }));
-                if (index > 0) qualityCell.append(document.createTextNode(" "));
-                qualityCell.append(link);
-            });
-            row.append(qualityCell);
-
-            rows.push(row);
-        }
-
-        if (entry.loaded && entry.count > entry.episodes.length) {
-            const row = el("tr", { className: "its-empty-season" });
-            row.append(
-                el("td", {
-                    text: `Torrents found for ${entry.episodes.length} of ${entry.count} episodes.`,
-                    attrs: { colspan: "3" },
-                }),
-            );
-            rows.push(row);
-        }
-
-        body.replaceChildren(...rows);
-    };
-
-    select.addEventListener("change", (event) => paint(Number(event.target.value)));
-    paint(initial);
-
-    container.append(picker, table);
-    return container;
 }
 
 /**
- * Season-pack row: a handful of whole-season downloads shown above the episode
- * table. EZTV carries no packs, so these come from Torrentio.
+ * One season of a series. `fill` is the lookup for what EZTV lacks
+ * ({ status, data, episodes, partial, truncated }) and `packs` the one for
+ * whole seasons; either is undefined when it does not apply.
  */
-export function renderSeasonPacks(packs, { magnetIcon, season, state = "ready" } = {}) {
-    const box = el("div", { className: "its-packs" });
-    box.dataset.state = state;
-
-    box.append(el("span", { className: "its-packs-label", text: `Full season ${season ?? ""}`.trim() }));
-
-    if (state === "loading") {
-        box.append(el("span", { className: "its-packs-note", text: "Looking for season packs…" }));
-        return box;
+export function renderSeries({
+    imdbID,
+    seasons,
+    season,
+    episodes: found,
+    fill,
+    packs,
+    quality,
+    opened = new Set(),
+    expanded = new Set(),
+}) {
+    const isLoading = fill?.status === "loading";
+    const byNumber = new Map(found.map((entry) => [entry.episode, { ...entry }]));
+    for (const { episode, name } of fill?.episodes ?? []) {
+        const entry = byNumber.get(episode) ?? { episode, torrents: [] };
+        byNumber.set(episode, { ...entry, name });
     }
+    const episodes = [...byNumber.values()].sort((a, b) => a.episode - b.episode);
+    const available = episodes.filter((entry) => entry.torrents.length > 0).length;
 
-    if (state === "error") {
-        box.append(el("span", { className: "its-packs-note", text: "Could not load season packs." }));
-        return box;
-    }
+    let note = null;
+    if (isLoading) note = el("p", { className: "its-note", text: "Looking for more episodes…" });
+    else if (fill?.status === "error") note = renderMessage("Some episodes could not be looked up.", "retry");
+    else if (fill?.partial) note = renderMessage("Some episodes could not be loaded.", "retry");
+    else if (fill?.truncated) {
+        note = el("p", { className: "its-note", text: "Older episodes of this season were not looked up." });
+    } else if (episodes.length === 0) note = renderMessage("No episodes were found for this season.");
 
-    const usable = limitPerQuality(packs ?? [], 1);
-    if (usable.length === 0) {
-        box.append(el("span", { className: "its-packs-note", text: "No season packs found." }));
-        return box;
-    }
-
-    for (const pack of usable) {
-        const link = magnetLink(pack.magnet, magnetIcon, pack.quality ?? "download", describeTorrent(pack));
-        if (!link) continue;
-        link.classList.add("its-button");
-        if (pack.size) link.append(el("span", { className: "its-src", text: pack.size }));
-        box.append(link);
-    }
-
-    return box;
+    return [
+        seasonPicker(seasons, season),
+        renderQualities(quality),
+        renderPack({ imdbID, season, quality, packs, opened }),
+        episodes.length > 0 &&
+            heading(
+                "Episodes",
+                available === episodes.length || isLoading ? episodes.length : `${available} of ${episodes.length}`,
+            ),
+        episodes.length > 0 &&
+            el(
+                "ul",
+                { className: "its-list" },
+                ...episodes.map((entry) =>
+                    renderEpisode(entry, {
+                        imdbID,
+                        season,
+                        quality,
+                        opened,
+                        isExpanded: expanded.has(entry.episode),
+                        isLoading,
+                    }),
+                ),
+            ),
+        note,
+    ].filter(Boolean);
 }
 
 export function renderLinks(sites) {
-    const container = el("div", { className: "its-links" });
-    if (!sites || sites.length === 0) return container;
-
-    container.append(el("b", { className: "its-links-label", text: "Search links:" }));
-
-    for (const site of sites) {
-        if (!site || !isSafeUrl(site.url)) continue;
-
-        const anchor = el("a", {
-            className: "its-pill",
-            attrs: { href: site.url, target: "_blank", rel: "noopener noreferrer", title: site.label ?? "" },
-        });
-
-        if (isSafeImageUrl(site.iconUrl)) {
-            // A custom icon can be on any host; do not tell it which title is open.
-            anchor.append(el("img", { attrs: { referrerpolicy: "no-referrer", src: site.iconUrl, alt: "" } }));
-        }
-        anchor.append(el("span", { text: site.label ?? site.url }));
-
-        container.append(anchor);
-    }
-
-    return container;
+    const safe = (sites ?? []).filter((site) => site && isSafeUrl(site.url));
+    if (safe.length === 0) return [];
+    return [
+        el("span", { text: "Search on" }),
+        ...safe.map((site) =>
+            el("a", {
+                text: site.label ?? site.url,
+                attrs: { href: site.url, target: "_blank", rel: "noopener noreferrer" },
+            }),
+        ),
+    ];
 }

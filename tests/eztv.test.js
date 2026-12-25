@@ -177,3 +177,19 @@ test("a later page failing keeps the pages already fetched", async () => {
     await expect(fetchSeriesTorrents("tt1", { fetchJsonImpl, onPartial })).resolves.toHaveLength(100);
     expect(onPartial).toHaveBeenCalledTimes(1);
 });
+
+test("asks for the remaining pages together once the first says how many there are", async () => {
+    let active = 0;
+    let peak = 0;
+    const fetchJsonImpl = jest.fn(async (url) => {
+        active += 1;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        active -= 1;
+        const rows = url.endsWith("page=6") ? 1 : 100;
+        return { torrents_count: 501, torrents: Array.from({ length: rows }, () => row()) };
+    });
+    await expect(fetchSeriesTorrents("tt1", { fetchJsonImpl })).resolves.toHaveLength(501);
+    expect(fetchJsonImpl).toHaveBeenCalledTimes(6);
+    expect(peak).toBe(4);
+});

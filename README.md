@@ -36,9 +36,9 @@ version from `package.json` into `extension/manifest.json`. To bump it, run `npm
 | Path              | Purpose                                               |
 | ----------------- | ----------------------------------------------------- |
 | `src/background/` | Service worker and the YTS / EZTV providers           |
-| `src/content/`    | IMDb page reader, renderer, and the injected UI       |
+| `src/content/`    | IMDb page reader, the results panel and its renderer  |
 | `src/popup/`      | Settings UI                                           |
-| `src/shared/`     | Storage, messaging, URL safety, link catalogue        |
+| `src/shared/`     | Storage, messaging, URL safety, search links, release picking |
 | `tests/`          | Jest suite; `tests/fixtures/` holds minimal IMDb-like markup |
 
 Everything outside the three entry points (`service-worker.js`,
@@ -49,10 +49,10 @@ it runs under jsdom without a browser.
 
 | Service   | Endpoint                        | Notes                                                    |
 | --------- | ------------------------------- | -------------------------------------------------------- |
-| Torrentio | `torrentio.strem.fun`           | Movies, primary; season packs; series when EZTV fails    |
-| YTS       | `movies-api.accel.li`, `yts.mx` | Movies, fallback only. Raced; often slow or timing out   |
+| Torrentio | `torrentio.strem.fun`           | Movies, primary; season packs; episodes EZTV lacks       |
+| YTS       | `movies-api.accel.li`           | Movies, fallback only. Often slow or timing out          |
 | EZTV      | `eztvx.to`                      | Series                                                   |
-| Cinemeta  | `v3-cinemeta.strem.io`          | Series fallback: season list; episodes load per season   |
+| Cinemeta  | `v3-cinemeta.strem.io`          | Series: season list and episode names                    |
 | IMDb      | page scrape                     | JSON-LD first, `data-testid` selectors as fallback       |
 
 ## After installing
@@ -60,8 +60,8 @@ it runs under jsdom without a browser.
 Two things could not be verified in CI and are worth one manual check:
 
 1. **Movie sources.** Run `checkHosts()` in the service worker console.
-   Torrentio should answer well under a second; the YTS mirrors are slow and
-   often unreachable, which is why they are only a fallback.
+   Torrentio should answer well under a second; the YTS API is slow and
+   often unreachable, which is why it is only a fallback.
 2. **IMDb markup.** If a title renders with an empty name or year, IMDb has
    changed its layout again — update the selectors in `src/content/imdb-page.js`
    and add a fixture to `tests/fixtures/`.
@@ -78,12 +78,11 @@ clearCache(); // drop cached lookups, keeping settings
 
 ## Results shown
 
-Torrent indexes return many near-identical releases, so results are capped:
-three per quality for movies, two per quality for each episode, always the
-best-seeded, with torrents of just that title ahead of packs that contain it (marked "pack" or "/file"). Hovering a magnet button shows the full release name, seeders and
-size. Series also offer whole-season packs where the index has them.
+The panel opens beside the page, or in it if the viewer prefers. It recommends one download: the best seeded in the preferred quality and under the size limit, with original or English audio. When nothing meets all of that, the size limit is given up first and then the quality, and the panel says so. The rules are in `src/shared/releases.js`. Audio is guessed from the release name, so it only lowers a release in the list and never hides it.
 
-When EZTV has no answer for a show, the seasons come from Cinemeta and each season's episodes are looked up in Torrentio when it is selected, one request per episode, for at most the newest 60 episodes of that season.
+Torrent indexes return many near-identical releases, so the other versions are capped: three per quality for movies, two per quality for each episode, always the best seeded, with torrents of just that title ahead of packs that contain it. Hovering a download shows the full release name, seeders and size.
+
+For series, EZTV supplies what it has, and Cinemeta says which seasons and episodes exist. When a season is selected, each episode EZTV lacks is looked up in Torrentio, one request per episode, for at most the newest 60 of that season. Episodes no index has are listed as such.
 
 ## Caching
 

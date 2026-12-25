@@ -1,5 +1,14 @@
 import { jest } from "@jest/globals";
-import { DEFAULTS, getSettings, setSetting } from "../src/shared/storage.js";
+import {
+    DEFAULTS,
+    MAX_OPENED,
+    addOpened,
+    clearSaved,
+    countSaved,
+    getOpened,
+    getSettings,
+    setSetting,
+} from "../src/shared/storage.js";
 
 function mockStorage(initial = {}) {
     let store = { ...initial };
@@ -78,4 +87,26 @@ test("a setting that fails with nothing cached reports the error", async () => {
         throw new Error("QUOTA_BYTES quota exceeded");
     };
     await expect(setSetting("autoShow", true)).rejects.toThrow("QUOTA_BYTES");
+});
+
+test("values no control could have set fall back to the defaults", async () => {
+    mockStorage({ preferredQuality: "9000p", maxSizeGB: -1, view: "sideways", hiddenSites: "tpb" });
+    await expect(getSettings()).resolves.toEqual(DEFAULTS);
+});
+
+test("remembers opened downloads once each, dropping the oldest", async () => {
+    mockStorage({ opened: Array.from({ length: MAX_OPENED }, (_, i) => `old${i}`) });
+    await addOpened("new");
+    await addOpened("new");
+    const opened = await getOpened();
+    expect(opened).toHaveLength(MAX_OPENED);
+    expect(opened.at(-1)).toBe("new");
+    expect(opened).not.toContain("old0");
+});
+
+test("clearing what was saved keeps the settings", async () => {
+    const read = mockStorage({ view: "inline", opened: ["a"], "cache:movie:tt1": {}, "cache:series:tt2": {} });
+    await expect(countSaved()).resolves.toEqual({ lookups: 2, opened: 1 });
+    await clearSaved();
+    expect(read()).toEqual({ view: "inline" });
 });

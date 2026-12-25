@@ -1,6 +1,8 @@
 import { jest } from "@jest/globals";
 import { YTS_BASES, fetchMovieTorrents } from "../src/background/providers/yts.js";
 
+const TWO_BASES = [YTS_BASES[0], "https://second.test/api/v2"];
+
 const movieResponse = (torrents) => ({
     status: "ok",
     data: {
@@ -87,12 +89,12 @@ test("falls through to the next base url when the first fails", async () => {
         .mockRejectedValueOnce(new Error("DNS failure"))
         .mockResolvedValueOnce(movieResponse([{ hash: "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", quality: "1080p" }]));
 
-    const result = await fetchMovieTorrents("tt0133093", { fetchJsonImpl });
+    const result = await fetchMovieTorrents("tt0133093", { fetchJsonImpl, bases: TWO_BASES });
 
     expect(result).toHaveLength(1);
     expect(fetchJsonImpl).toHaveBeenCalledTimes(2);
-    expect(fetchJsonImpl.mock.calls[0][0]).toContain(YTS_BASES[0]);
-    expect(fetchJsonImpl.mock.calls[1][0]).toContain(YTS_BASES[1]);
+    expect(fetchJsonImpl.mock.calls[0][0]).toContain(TWO_BASES[0]);
+    expect(fetchJsonImpl.mock.calls[1][0]).toContain(TWO_BASES[1]);
 });
 
 test("throws once every base url has failed", async () => {
@@ -110,11 +112,8 @@ test("sends the imdb id as the query term", async () => {
 });
 
 describe("base ordering and per-base budget", () => {
-    test("tries the reachable accel.li base before yts.mx", () => {
-        // yts.mx fails to connect on blocked networks; leading with it cost a
-        // full timeout on every lookup before the working base was reached.
-        expect(YTS_BASES[0]).toContain("movies-api.accel.li");
-        expect(YTS_BASES).toContain("https://yts.mx/api/v2");
+    test("does not ask yts.mx, whose domain is no longer registered", () => {
+        expect(YTS_BASES).toEqual(["https://movies-api.accel.li/api/v2"]);
     });
 
     test("disables fetchJson's own retry so a dead base costs one timeout, not two", async () => {
@@ -136,7 +135,7 @@ describe("base ordering and per-base budget", () => {
                 movieResponse([{ hash: "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", quality: "1080p" }]),
             );
 
-        await expect(fetchMovieTorrents("tt0133093", { fetchJsonImpl })).resolves.toHaveLength(1);
+        await expect(fetchMovieTorrents("tt0133093", { fetchJsonImpl, bases: TWO_BASES })).resolves.toHaveLength(1);
         expect(fetchJsonImpl).toHaveBeenCalledTimes(2);
     });
 });
@@ -151,10 +150,10 @@ describe("base racing", () => {
             );
         });
 
-        const resultPromise = fetchMovieTorrents("tt0133093", { fetchJsonImpl });
+        const resultPromise = fetchMovieTorrents("tt0133093", { fetchJsonImpl, bases: TWO_BASES });
 
         // Both bases must already have been contacted while the slow one hangs.
-        expect(fetchJsonImpl).toHaveBeenCalledTimes(YTS_BASES.length);
+        expect(fetchJsonImpl).toHaveBeenCalledTimes(TWO_BASES.length);
 
         // The fast base wins without the slow one ever settling.
         await expect(resultPromise).resolves.toEqual([expect.objectContaining({ quality: "1080p" })]);
@@ -170,7 +169,7 @@ describe("base racing", () => {
                 : Promise.reject(new Error("fetch failed")),
         );
 
-        await expect(fetchMovieTorrents("tt0133093", { fetchJsonImpl })).resolves.toHaveLength(1);
+        await expect(fetchMovieTorrents("tt0133093", { fetchJsonImpl, bases: TWO_BASES })).resolves.toHaveLength(1);
     });
 
     test("reports every base's reason when all of them fail", async () => {
@@ -179,7 +178,7 @@ describe("base racing", () => {
             .mockRejectedValueOnce(new Error("fetch failed"))
             .mockRejectedValueOnce(new Error("This operation was aborted"));
 
-        await expect(fetchMovieTorrents("tt1", { fetchJsonImpl })).rejects.toThrow(
+        await expect(fetchMovieTorrents("tt1", { fetchJsonImpl, bases: TWO_BASES })).rejects.toThrow(
             /fetch failed.*aborted|aborted.*fetch failed/s,
         );
     });

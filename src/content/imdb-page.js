@@ -1,3 +1,6 @@
+/** The button this extension adds to the title. */
+export const BUTTON_ID = "imdb-torrent-search-icon";
+
 const IMDB_ID = /\/title\/(tt\d{5,10})/;
 
 const SERIES_TYPES = new Set(["TVSeries", "TVMiniSeries", "TVSeason"]);
@@ -61,8 +64,9 @@ function fromJsonLd(doc, imdbID) {
 
 function textOf(doc, selectors) {
     for (const selector of selectors) {
-        const node = doc.querySelector(selector);
-        if (node && node.textContent.trim()) return node.textContent.trim();
+        const node = doc.querySelector(selector)?.cloneNode(true);
+        node?.querySelector(`#${BUTTON_ID}`)?.remove(); // our own label is not the title
+        if (node?.textContent.trim()) return node.textContent.trim();
     }
     return "";
 }

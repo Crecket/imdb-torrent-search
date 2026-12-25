@@ -1,26 +1,27 @@
 import { SEARCH_SITES, buildSearchLinks } from "../src/shared/links.js";
 
+const query = "The%20Matrix%201999";
 const info = { title: "The Matrix", year: "1999", imdbID: "tt0133093" };
 
 describe("SEARCH_SITES", () => {
     test("contains no site that has shut down", () => {
-        const urls = SEARCH_SITES.map((site) => site.build({ encodedTitle: "x", year: "1", imdbID: "tt1" })).join(" ");
-        for (const dead of ["rarbg", "extratorrent", "ibit.to", "aiosearch"]) {
+        const urls = SEARCH_SITES.map((site) =>
+            site.build({ encodedTitle: "x", query: "x%201999", imdbID: "tt1" }),
+        ).join(" ");
+        for (const dead of ["rarbg", "extratorrent", "ibit.to", "aiosearch", "yts.mx"]) {
             expect(urls).not.toContain(dead);
         }
     });
 
     test("every built url is https", () => {
         for (const site of SEARCH_SITES) {
-            expect(site.build({ encodedTitle: "x", year: "1999", imdbID: "tt1" })).toMatch(/^https:\/\//);
+            expect(site.build({ encodedTitle: "x", query: "x%201999", imdbID: "tt1" })).toMatch(/^https:\/\//);
         }
     });
 
     test("uses the current piratebay search path", () => {
         const tpb = SEARCH_SITES.find((site) => site.id === "tpb");
-        expect(tpb.build({ encodedTitle: "The%20Matrix", year: "1999", imdbID: "tt0133093" })).toBe(
-            "https://thepiratebay.org/search.php?q=The%20Matrix%201999",
-        );
+        expect(tpb.build({ query })).toBe("https://thepiratebay.org/search.php?q=The%20Matrix%201999");
     });
 
     test("every site has a unique id and a label", () => {
@@ -39,7 +40,7 @@ describe("buildSearchLinks", () => {
         const links = buildSearchLinks({ ...info, title: "Amélie: A Film!" }, []);
         // Only the scheme may contain a colon; the interpolated title must not.
         for (const link of links) {
-            const afterScheme = link.url.slice("https://".length);
+            const afterScheme = link.url.slice("https://".length).replace("/keywords:", "/");
             expect(afterScheme).not.toContain(":");
             expect(afterScheme).not.toContain("!");
             expect(afterScheme).not.toContain("%C3%A9");
@@ -57,12 +58,6 @@ describe("buildSearchLinks", () => {
         expect(links).toHaveLength(SEARCH_SITES.length);
     });
 
-    test("excludes a custom entry whose icon is unsafe but keeps the link", () => {
-        const links = buildSearchLinks(info, [{ urlTemplate: "https://x.to/${name}", iconUrl: "javascript:alert(1)" }]);
-        expect(links.at(-1).url).toContain("https://x.to/");
-        expect(links.at(-1).iconUrl).toBeUndefined();
-    });
-
     test("tolerates null and malformed custom entries", () => {
         expect(buildSearchLinks(info, [null, {}, { urlTemplate: 42 }])).toHaveLength(SEARCH_SITES.length);
     });
@@ -76,14 +71,12 @@ describe("catalogue coverage", () => {
     test("includes a meta-search that spans trackers we do not list individually", () => {
         const knaben = SEARCH_SITES.find((site) => site.id === "knaben");
         expect(knaben).toBeDefined();
-        expect(knaben.build({ encodedTitle: "The%20Matrix", year: "1999", imdbID: "tt1" })).toBe(
-            "https://knaben.org/search/The%20Matrix%201999/0/1/seeders",
-        );
+        expect(knaben.build({ query })).toBe("https://knaben.org/search/The%20Matrix%201999/0/1/seeders");
     });
 
     test("every site's built url parses and is safe", () => {
         for (const site of SEARCH_SITES) {
-            const url = site.build({ encodedTitle: "x", year: "1999", imdbID: "tt1" });
+            const url = site.build({ encodedTitle: "x", query: "x%201999", imdbID: "tt1" });
             expect(() => new URL(url)).not.toThrow();
         }
     });
@@ -98,4 +91,25 @@ test.each([
 ])("searches %s as %s", (title, expected) => {
     const url = buildSearchLinks({ ...info, title }, [{ urlTemplate: "https://x.to/${name}" }]).at(-1).url;
     expect(decodeURIComponent(url)).toBe(`https://x.to/${expected}`);
+});
+
+describe("links suit the title", () => {
+    const urls = (type, ...rest) => buildSearchLinks({ ...info, type }, ...rest).map((link) => link.url);
+
+    test("a series is searched without the year it began", () => {
+        expect(urls("series").join()).not.toContain("1999");
+        expect(urls("movie").filter((url) => url.includes("1999"))).toHaveLength(4);
+    });
+
+    test("YTS only has films and EZTV only series", () => {
+        const labels = (type) => buildSearchLinks({ ...info, type }).map((link) => link.label);
+        expect(labels("movie")).toContain("YTS");
+        expect(labels("movie")).not.toContain("EZTV");
+        expect(labels("series")).toContain("EZTV");
+        expect(labels("series")).not.toContain("YTS");
+    });
+
+    test("a site that was switched off is left out", () => {
+        expect(urls("movie", [], ["tpb"]).join()).not.toContain("thepiratebay");
+    });
 });

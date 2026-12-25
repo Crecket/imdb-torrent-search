@@ -2,14 +2,10 @@ import { fetchJson } from "../http.js";
 import { toMagnet } from "../magnet.js";
 
 /**
- * Tried in order until one answers.
- *
- * movies-api.accel.li leads because it is the base that actually responds:
- * yts.mx fails to connect on many networks (EU ISP torrent-site blocks), and
- * putting a dead host first cost a full timeout before every lookup. yts.mx is
- * kept as a secondary since it works where it is not blocked.
+ * Every known API base, raced against each other. yts.mx was dropped: the
+ * domain is no longer registered, so whoever takes it would answer for YTS.
  */
-export const YTS_BASES = ["https://movies-api.accel.li/api/v2", "https://yts.mx/api/v2"];
+export const YTS_BASES = ["https://movies-api.accel.li/api/v2"];
 
 /**
  * Per-base budget. Generous because accel.li can take well over 10s to answer,

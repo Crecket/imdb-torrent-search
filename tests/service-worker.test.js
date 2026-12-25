@@ -104,5 +104,38 @@ test("a blocked EZTV costs one episode list, then one request per episode of the
 test("stores only what the page can show", async () => {
     respond = () => reply({ streams: Array.from({ length: 50 }, () => ({ title: "Film 1080p", infoHash: HASH })) });
     await send({ type: "movie", imdbID: "tt1" });
-    expect(store["cache:movie:tt1"].data).toHaveLength(3);
+    expect(store["cache:movie:tt1"].data).toHaveLength(10);
+});
+
+test("a season is cached per set of episodes the page already has", async () => {
+    const videos = [1, 2].map((episode) => ({ season: 1, episode, name: `Name ${episode}` }));
+    respond = (url) => (url.includes("cinemeta") ? reply({ meta: { videos } }) : reply({ streams: [] }));
+    const some = await send({ type: "episodes", imdbID: "tt1", season: 1, have: [1] });
+    const none = await send({ type: "episodes", imdbID: "tt1", season: 1 });
+    expect(some.data.episodes.map((entry) => entry.name)).toEqual(["Name 1", "Name 2"]);
+    expect(none.data.stale).toBe(false);
+    expect(Object.keys(store).sort()).toEqual(["cache:episodes:tt1:1:", "cache:episodes:tt1:1:1"]);
+});
+
+test("says when some of a season's episodes failed, and does not cache that", async () => {
+    const videos = [1, 2].map((episode) => ({ season: 1, episode }));
+    respond = (url) => {
+        if (url.includes("cinemeta")) return reply({ meta: { videos } });
+        return url.includes(":1:1.json")
+            ? reply({}, 404)
+            : reply({ streams: [{ title: "Show 720p", infoHash: HASH }] });
+    };
+    const result = await send({ type: "episodes", imdbID: "tt1", season: 1 });
+    expect(result.data).toMatchObject({ partial: true, data: [{ episode: 2 }] });
+    expect(store).toEqual({});
+});
+
+test("opens the settings as a popup, or as a tab where that is not possible", async () => {
+    const openOptionsPage = (chrome.runtime.openOptionsPage = jest.fn(async () => {}));
+    chrome.action = { openPopup: jest.fn(async () => {}) };
+    await expect(send({ type: "settings" })).resolves.toMatchObject({ ok: true });
+    expect(openOptionsPage).not.toHaveBeenCalled();
+    delete chrome.action;
+    await expect(send({ type: "settings" })).resolves.toMatchObject({ ok: true });
+    expect(openOptionsPage).toHaveBeenCalledTimes(1);
 });

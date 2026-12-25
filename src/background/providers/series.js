@@ -15,26 +15,43 @@ export function countSeasons(episodes) {
         .map(([season, count]) => ({ season, count }));
 }
 
+/** What a promise gives within `ms`, or undefined: EZTV's answer is worth
+ *  showing without the season list. */
+function settled(promise, ms) {
+    let timer;
+    const deadline = new Promise((resolve) => (timer = setTimeout(resolve, ms)));
+    return Promise.race([promise.catch(() => undefined), deadline]).finally(() => clearTimeout(timer));
+}
+
 /**
- * Series lookup: EZTV's episodes, or failing that just the list of seasons.
+ * Series lookup: EZTV's episodes, and the list of seasons from Cinemeta.
  *
  * EZTV returns a whole show in a few paged requests, but it is blocked outright
- * in some countries (HTTP 451) and misses some shows. Torrentio needs one
- * request per episode — hundreds for a long show — so the fallback only names
- * the seasons, and each one is loaded when the viewer selects it.
+ * in some countries (HTTP 451) and misses many episodes. Torrentio needs one
+ * request per episode — hundreds for a long show — so this only counts what each
+ * season holds, and the gaps are filled when the viewer selects one.
  *
  * `onFailure` is called for each source that fails, so the caller can tell
  * "nothing exists" from "nothing found while a source was down".
  */
 export async function fetchSeriesTorrents(
     imdbID,
-    { eztv = fromEztv, listEpisodes = fetchEpisodeList, onFailure } = {},
+    { eztv = fromEztv, listEpisodes = fetchEpisodeList, onFailure, graceMs = 4000 } = {},
 ) {
+    const listing = Promise.resolve(listEpisodes(imdbID)).then(countSeasons);
+    listing.catch(() => {}); // awaited below, or not needed
+
     let eztvError;
     try {
         let partial = false;
         const data = await eztv(imdbID, { onPartial: () => (partial = true) });
-        if (data.length > 0) return { data, partial };
+        if (data.length > 0) {
+            // Daily shows are filed by date, which no numbered season matches.
+            // One stray dated release does not make a show daily.
+            const dated = data.filter((torrent) => torrent.airDate).length;
+            if (dated > data.length / 2) return { data, partial };
+            return { data, partial, seasons: await settled(listing, graceMs) };
+        }
     } catch (error) {
         logger.debug(`eztv failed for ${imdbID}`, error);
         eztvError = error;
@@ -42,7 +59,7 @@ export async function fetchSeriesTorrents(
     }
 
     try {
-        return { data: [], seasons: countSeasons(await listEpisodes(imdbID)) };
+        return { data: [], seasons: await listing };
     } catch (error) {
         logger.debug(`cinemeta failed for ${imdbID}`, error);
         if (eztvError) {

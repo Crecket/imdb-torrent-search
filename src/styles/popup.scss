@@ -1,244 +1,251 @@
-// Palette lives in custom properties so the dark override swaps values rather
-// than re-declaring rules. A bare `color-scheme: dark` without a matching
-// palette gives dark form controls on a white page.
-:root {
-    --bg: #ffffff;
-    --fg: #16181c;
-    --muted: #5c6470;
-    --border: #dfe3e8;
-    --surface: #f7f8fa;
-    --input-bg: #ffffff;
-    --accent: #f5c518;
-    --accent-fg: #16181c;
-    --code-bg: rgba(127, 127, 127, 0.18);
-    color-scheme: light;
-}
+// The same dark surface as the results panel, whatever the system theme, so
+// the two read as one product.
 
-@media (prefers-color-scheme: dark) {
-    :root {
-        --bg: #17181b;
-        --fg: #e8e8ea;
-        --muted: #a5a8ad;
-        --border: #34363b;
-        --surface: #1f2024;
-        --input-bg: #17181b;
-        --code-bg: rgba(255, 255, 255, 0.12);
-        color-scheme: dark;
-    }
+$accent: #f5c518;
+$bg: #121213;
+$surface: #252528;
+$line: #323236;
+$fg: #f1f1f2;
+$muted: #a6a8ae;
+$error: #e8776f;
+
+:root {
+    color-scheme: dark;
+    background: $bg;
 }
 
 * {
     box-sizing: border-box;
 }
 
+[hidden] {
+    display: none !important;
+}
+
 body {
     width: 380px;
-    margin: 0;
-    padding: 12px;
-    background: var(--bg);
-    color: var(--fg);
+    margin: 0 auto; // centred when opened in a tab
+    background: $bg;
+    color: $fg;
     font:
-        13px/1.5 system-ui,
-        -apple-system,
+        14px/1.45 Roboto,
+        system-ui,
         "Segoe UI",
-        Roboto,
         sans-serif;
+}
+
+button,
+select,
+input {
+    color: inherit;
+    font: inherit;
+
+    &:focus-visible {
+        outline: 2px solid $accent;
+        outline-offset: 2px;
+    }
+}
+
+button,
+select,
+input[type="checkbox"] {
+    cursor: pointer;
 }
 
 .app-header {
     display: flex;
     align-items: center;
-    gap: 8px;
-    margin-bottom: 12px;
+    gap: 10px;
+    padding: 16px 20px 6px;
 
     h1 {
         margin: 0;
-        font-size: 15px;
+        font-size: 16px;
         font-weight: 600;
     }
 }
 
-.card {
-    margin-bottom: 12px;
-    padding: 12px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface);
-
-    h2 {
-        margin: 0 0 8px;
-        font-size: 14px;
-    }
-
-    h3 {
-        margin: 16px 0 6px;
-        font-size: 13px;
-        color: var(--muted);
-    }
-}
-
-.toggle {
+.tabs {
     display: flex;
-    align-items: center;
-    gap: 8px;
-    cursor: pointer;
-    font-weight: 500;
+    gap: 20px;
+    padding: 0 20px;
+    border-bottom: 1px solid $line;
 
-    input {
-        width: 16px;
-        height: 16px;
-        accent-color: var(--accent);
-        cursor: pointer;
-    }
-}
+    button {
+        padding: 10px 0;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        background: none;
+        color: $muted;
 
-.preview {
-    display: block;
-    width: 100%;
-    margin-top: 10px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-}
-
-.help {
-    margin: 0 0 8px;
-    color: var(--muted);
-}
-
-code {
-    padding: 1px 4px;
-    border-radius: 3px;
-    background: var(--code-bg);
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 12px;
-}
-
-.example {
-    margin: 0 0 12px;
-    padding: 8px;
-    overflow-x: auto;
-    border-radius: 6px;
-    background: var(--code-bg);
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 11px;
-    color: var(--muted);
-}
-
-.field {
-    display: block;
-    margin-bottom: 10px;
-
-    span {
-        display: block;
-        margin-bottom: 4px;
-        font-weight: 500;
-    }
-
-    em {
-        color: var(--muted);
-        font-style: normal;
-        font-weight: 400;
-    }
-
-    input {
-        width: 100%;
-        padding: 7px 9px;
-        border: 1px solid var(--border);
-        border-radius: 6px;
-        background: var(--input-bg);
-        color: inherit;
-        font: inherit;
-
-        &:focus {
-            border-color: var(--accent);
-            outline: 2px solid rgba(245, 197, 24, 0.35);
+        &[aria-selected="true"] {
+            border-color: $accent;
+            color: $fg;
+            font-weight: 600;
         }
     }
 }
 
-button.primary {
-    padding: 7px 14px;
-    border: 0;
-    border-radius: 6px;
-    background: var(--accent);
-    color: var(--accent-fg);
-    font: inherit;
-    font-weight: 600;
-    cursor: pointer;
+main {
+    padding: 4px 20px 16px;
+}
 
-    &:hover {
-        filter: brightness(0.94);
+.setting {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 56px;
+    padding: 9px 0;
+    border-bottom: 1px solid $line;
+
+    > span {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    small {
+        display: block;
+        color: $muted;
+        font-size: 12px;
     }
 }
 
-#custom-links-list {
+#general .setting:last-child {
+    border-bottom: 0;
+}
+
+#site-list {
     margin: 0;
     padding: 0;
     list-style: none;
 
-    li {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 7px 0;
-        border-bottom: 1px solid var(--border);
+    .setting {
+        min-height: 46px;
+        padding: 6px 0;
+    }
+}
 
-        &:last-child {
-            border-bottom: 0;
-        }
+select,
+input[type="text"] {
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid $line;
+    border-radius: 8px;
+    background: $surface;
+}
+
+.setting button,
+#add-site button {
+    flex: none;
+    height: 34px;
+    padding: 0 14px;
+    border: 1px solid $line;
+    border-radius: 8px;
+    background: none;
+
+    &:hover {
+        border-color: $accent;
+    }
+}
+
+.switch {
+    position: relative;
+    flex: none;
+    width: 40px;
+    height: 24px;
+    margin: 0;
+    border-radius: 12px;
+    background: #5a5a61;
+    appearance: none;
+
+    &::before {
+        content: "";
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: #fff;
+        transition: left 0.15s;
     }
 
-    .template {
-        flex: 1;
-        overflow-wrap: anywhere;
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        font-size: 11px;
-    }
+    &:checked {
+        background: $accent;
 
-    .empty {
-        color: var(--muted);
-    }
-
-    button.remove {
-        padding: 3px 9px;
-        border: 1px solid var(--border);
-        border-radius: 999px;
-        background: transparent;
-        color: #e5534b;
-        font: inherit;
-        font-size: 11px;
-        cursor: pointer;
-
-        &:hover {
-            border-color: #e5534b;
+        &::before {
+            left: 19px;
+            background: #000;
         }
     }
 }
 
+#add-site {
+    padding-top: 14px;
+
+    label {
+        display: block;
+        margin-bottom: 6px;
+    }
+
+    p {
+        margin: 6px 0 0;
+        font-size: 12px;
+    }
+}
+
+.add-row {
+    display: flex;
+    gap: 8px;
+
+    input {
+        flex: 1;
+        min-width: 0;
+    }
+}
+
+.error {
+    color: $error;
+
+    &:empty {
+        display: none;
+    }
+}
+
+.help {
+    color: $muted;
+}
+
+code {
+    color: $fg;
+    font-family: ui-monospace, Consolas, monospace;
+}
+
 .toast-host {
     position: sticky;
-    bottom: 0;
-    padding: 9px 12px;
-    border-radius: 6px;
-    background: #1f6feb;
-    color: #fff;
+    bottom: 12px;
+    margin: 0 20px 12px;
+    padding: 9px 14px;
+    border-radius: 8px;
+    background: $fg;
+    color: #111;
     font-weight: 500;
+
+    &[data-tone="error"] {
+        background: $error;
+    }
 
     .undo {
         padding: 0;
         border: 0;
         background: none;
-        color: inherit;
-        font: inherit;
         text-decoration: underline;
-        cursor: pointer;
     }
+}
 
-    &[data-tone="error"] {
-        background: #a40e26;
-    }
-
-    &[data-tone="success"] {
-        background: #1a7f37;
+@media (prefers-reduced-motion: reduce) {
+    .switch::before {
+        transition: none;
     }
 }

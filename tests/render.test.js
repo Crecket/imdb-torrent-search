@@ -1,21 +1,18 @@
+import { formatBytes } from "../src/shared/format.js";
+import { MOVIE_PER_QUALITY, EPISODE_PER_QUALITY, limitPerQuality } from "../src/shared/limits.js";
 import {
+    describeTorrent,
+    formatAge,
     groupEpisodes,
-    renderMovieTable,
-    renderSeriesTable,
+    listSeasons,
     renderLinks,
     renderMessage,
-    renderInfoIcon,
-    isUnknownQuality,
-    renderSeasonPacks,
-    seasonOptions,
-    renderStatus,
-    formatAge,
-    formatBytes,
-    describeTorrent,
+    renderMovie,
+    renderSeries,
 } from "../src/content/render.js";
-import { MOVIE_PER_QUALITY, EPISODE_PER_QUALITY, limitPerQuality } from "../src/shared/limits.js";
 
-const ICON = { magnetIcon: "chrome-extension://abc/img/icon-magnet.gif" };
+const GB = 1024 ** 3;
+const magnetOf = (digit) => `magnet:?xt=urn:btih:${String(digit).repeat(40)}`;
 
 const episode = (over = {}) => ({
     season: 1,
@@ -29,9 +26,13 @@ const episode = (over = {}) => ({
     ...over,
 });
 
-afterEach(() => {
-    delete globalThis.PWNED;
-});
+/** What a renderer returned, as one element to query. */
+const page = (nodes) => {
+    const node = document.createElement("div");
+    node.append(...nodes);
+    return node;
+};
+const texts = (node, selector) => [...node.querySelectorAll(selector)].map((found) => found.textContent);
 
 describe("groupEpisodes", () => {
     test("groups by season then episode", () => {
@@ -64,88 +65,6 @@ describe("groupEpisodes", () => {
     });
 });
 
-describe("renderMovieTable", () => {
-    test("renders a row per torrent", () => {
-        const table = renderMovieTable(
-            [{ quality: "1080p", size: "2 GB", seeds: 10, peers: 2, magnet: "magnet:?xt=urn:btih:a" }],
-            ICON,
-        );
-        expect(table.querySelectorAll("tbody tr")).toHaveLength(1);
-        expect(table.textContent).toContain("1080p");
-        expect(table.querySelector("a").getAttribute("href")).toBe("magnet:?xt=urn:btih:a");
-    });
-
-    test("shows an empty state when there is nothing to list", () => {
-        expect(renderMovieTable([], ICON).textContent).toMatch(/no .*torrents/i);
-    });
-
-    test("omits the link when the magnet is unsafe", () => {
-        const table = renderMovieTable([{ quality: "1080p", magnet: "javascript:alert(1)" }], ICON);
-        expect(table.querySelectorAll("a")).toHaveLength(0);
-    });
-});
-
-describe("renderSeriesTable", () => {
-    test("shows an empty state when there is nothing to list", () => {
-        expect(renderSeriesTable([], ICON).textContent).toMatch(/no .*torrents/i);
-    });
-
-    test("an episode title containing markup is inert", () => {
-        const table = renderSeriesTable([episode({ title: '<img src=x onerror="globalThis.PWNED=1">' })], ICON);
-        document.body.append(table);
-        expect(table.querySelectorAll("img[onerror]")).toHaveLength(0);
-        expect(globalThis.PWNED).toBeUndefined();
-        expect(table.textContent).toContain('<img src=x onerror="globalThis.PWNED=1">');
-    });
-
-    test("labels the season control and lists the episode number", () => {
-        const el = renderSeriesTable([episode({ season: 3, episode: 7 })], ICON);
-        expect(el.querySelector(".its-season-label").textContent).toBe("Season");
-        expect(el.querySelector('option[value="3"]').textContent).toBe("3 — 1 episode");
-        expect(el.querySelector("select").getAttribute("aria-label")).toBe("Season");
-        expect(el.querySelector("tbody").textContent).toContain("7");
-    });
-});
-
-describe("renderLinks", () => {
-    test("renders one anchor per safe site", () => {
-        const el = renderLinks([
-            { label: "TPB", url: "https://thepiratebay.org/search.php?q=x" },
-            { label: "1337x", url: "https://1337x.to/search/x/1/" },
-        ]);
-        expect(el.querySelectorAll("a")).toHaveLength(2);
-    });
-
-    test("a javascript: link is dropped", () => {
-        expect(renderLinks([{ label: "evil", url: "javascript:alert(1)" }]).querySelectorAll("a")).toHaveLength(0);
-    });
-
-    test("a malicious icon url is dropped without breaking the link", () => {
-        const el = renderLinks([{ label: "x", url: "https://ok.example", iconUrl: 'x" onerror="globalThis.PWNED=1' }]);
-        document.body.append(el);
-        expect(el.querySelectorAll("img[onerror]")).toHaveLength(0);
-        expect(globalThis.PWNED).toBeUndefined();
-        expect(el.querySelectorAll("a")).toHaveLength(1);
-    });
-
-    test("a label containing markup is inert", () => {
-        const el = renderLinks([{ label: "<script>globalThis.PWNED=1</script>", url: "https://ok.example" }]);
-        document.body.append(el);
-        expect(el.querySelectorAll("script")).toHaveLength(0);
-        expect(globalThis.PWNED).toBeUndefined();
-    });
-
-    test("returns an empty container for an empty list", () => {
-        expect(renderLinks([]).querySelectorAll("a")).toHaveLength(0);
-    });
-});
-
-test("renderMessage escapes its text", () => {
-    const el = renderMessage("<b>oops</b>");
-    expect(el.querySelectorAll("b")).toHaveLength(0);
-    expect(el.textContent).toBe("<b>oops</b>");
-});
-
 describe("formatAge", () => {
     test.each([
         [0, "just now"],
@@ -162,201 +81,6 @@ describe("formatAge", () => {
 
     test("treats a negative age from a clock change as just now", () => {
         expect(formatAge(-5000)).toBe("just now");
-    });
-});
-
-describe("renderStatus", () => {
-    test("marks an updating status with a spinner hook", () => {
-        const el = renderStatus("Updating…", "updating");
-        expect(el.textContent).toContain("Updating…");
-        expect(el.dataset.tone).toBe("updating");
-    });
-
-    test("escapes its text", () => {
-        const el = renderStatus("<b>x</b>", "info");
-        expect(el.querySelectorAll("b")).toHaveLength(0);
-        expect(el.textContent).toBe("<b>x</b>");
-    });
-
-    test("renders nothing visible for an empty message", () => {
-        expect(renderStatus("", "info").textContent).toBe("");
-    });
-});
-
-describe("season selector", () => {
-    const manySeasons = () => [
-        episode({ season: 1, episode: 1, title: "S01E01 720p", magnet: "magnet:?xt=urn:btih:a" }),
-        episode({ season: 1, episode: 2, title: "S01E02 720p", magnet: "magnet:?xt=urn:btih:b" }),
-        episode({ season: 2, episode: 1, title: "S02E01 1080p", magnet: "magnet:?xt=urn:btih:c" }),
-        episode({ season: 10, episode: 1, title: "S10E01 2160p", magnet: "magnet:?xt=urn:btih:d" }),
-    ];
-
-    test("offers every season from 1 to the highest, including gaps", () => {
-        // Seasons 1, 2 and 10 have episodes; 3-9 do not. They must still be
-        // selectable, because a season pack may exist for them.
-        const el = renderSeriesTable(manySeasons(), ICON);
-        const options = [...el.querySelectorAll("option")].map((o) => o.value);
-        expect(options).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]);
-    });
-
-    test("marks a season with no indexed episodes", () => {
-        const el = renderSeriesTable(manySeasons(), ICON);
-        expect(el.querySelector('option[value="5"]').textContent).toBe("5");
-        expect(el.querySelector('option[value="2"]').textContent).toBe("2 — 1 episode");
-    });
-
-    test("selecting an episode-less season explains itself rather than going blank", () => {
-        const el = renderSeriesTable(manySeasons(), ICON);
-        const select = el.querySelector("select");
-        select.value = "5";
-        select.dispatchEvent(new Event("change"));
-
-        expect(el.querySelector(".its-empty-season")).not.toBeNull();
-        expect(el.querySelector("tbody").textContent).toContain("No individual episodes indexed");
-    });
-
-    test("extends the range when the viewer asks for a later season", () => {
-        const el = renderSeriesTable(manySeasons(), { ...ICON, extraSeason: 12 });
-        const options = [...el.querySelectorAll("option")].map((o) => o.value);
-        expect(options).toHaveLength(12);
-        expect(options.at(-1)).toBe("12");
-    });
-
-    test("the jump form adds and selects a season the index never returned", () => {
-        const el = renderSeriesTable(manySeasons(), ICON);
-        expect(el.querySelector('option[value="14"]')).toBeNull();
-
-        el.querySelector(".its-season-jump-input").value = "14";
-        el.querySelector(".its-season-jump").dispatchEvent(new Event("submit"));
-
-        expect(el.querySelector('option[value="14"]').textContent).toBe("14");
-        expect(el.querySelector("select").value).toBe("14");
-        expect(el.querySelector(".its-empty-season")).not.toBeNull();
-    });
-
-    test("the jump form fires a change event so season packs reload", () => {
-        const el = renderSeriesTable(manySeasons(), ICON);
-        const seen = [];
-        el.querySelector("select").addEventListener("change", (e) => seen.push(e.target.value));
-
-        el.querySelector(".its-season-jump-input").value = "11";
-        el.querySelector(".its-season-jump").dispatchEvent(new Event("submit"));
-
-        expect(seen).toEqual(["11"]);
-    });
-
-    test("the jump form ignores out-of-range and junk input", () => {
-        const el = renderSeriesTable(manySeasons(), ICON);
-        const before = el.querySelectorAll("option").length;
-
-        for (const bad of ["0", "-3", "500", "abc", ""]) {
-            el.querySelector(".its-season-jump-input").value = bad;
-            el.querySelector(".its-season-jump").dispatchEvent(new Event("submit"));
-        }
-
-        expect(el.querySelectorAll("option")).toHaveLength(before);
-    });
-
-    test("jumping to a season that already exists does not duplicate it", () => {
-        const el = renderSeriesTable(manySeasons(), ICON);
-        const before = el.querySelectorAll("option").length;
-
-        el.querySelector(".its-season-jump-input").value = "2";
-        el.querySelector(".its-season-jump").dispatchEvent(new Event("submit"));
-
-        expect(el.querySelectorAll("option")).toHaveLength(before);
-        expect(el.querySelector("select").value).toBe("2");
-    });
-
-    test("defaults to the latest season that actually has episodes", () => {
-        const el = renderSeriesTable(manySeasons(), ICON);
-        expect(el.querySelector("select").value).toBe("10");
-        expect(el.querySelector("tbody").textContent).toContain("S10E01");
-        expect(el.querySelector("tbody").textContent).not.toContain("S01E01");
-    });
-
-    test("shows only the selected season, not every episode at once", () => {
-        const el = renderSeriesTable(manySeasons(), ICON);
-        // 1 header row + 1 episode row for season 10
-        expect(el.querySelectorAll("tbody tr")).toHaveLength(2);
-    });
-
-    test("switching the select repaints the table", () => {
-        const el = renderSeriesTable(manySeasons(), ICON);
-        const select = el.querySelector("select");
-
-        select.value = "1";
-        select.dispatchEvent(new Event("change"));
-
-        const body = el.querySelector("tbody").textContent;
-        expect(body).toContain("S01E01");
-        expect(body).toContain("S01E02");
-        expect(body).not.toContain("S10E01");
-        expect(el.querySelectorAll("tbody tr")).toHaveLength(3); // header + 2 episodes
-    });
-
-    test("honours an explicit defaultSeason when it exists", () => {
-        const el = renderSeriesTable(manySeasons(), { ...ICON, defaultSeason: 2 });
-        expect(el.querySelector("select").value).toBe("2");
-    });
-
-    test("falls back to the latest season when defaultSeason is absent from the data", () => {
-        const el = renderSeriesTable(manySeasons(), { ...ICON, defaultSeason: 99 });
-        expect(el.querySelector("select").value).toBe("10");
-    });
-
-    test("reports the total episode count across all seasons", () => {
-        const el = renderSeriesTable(manySeasons(), ICON);
-        expect(el.querySelector(".its-total").textContent).toBe("4 episodes across 10 seasons");
-    });
-
-    test("a malicious episode title is still inert inside the season view", () => {
-        const el = renderSeriesTable([episode({ season: 1, title: '<img src=x onerror="globalThis.PWNED=1">' })], ICON);
-        document.body.append(el);
-        expect(el.querySelectorAll("img[onerror]")).toHaveLength(0);
-        expect(globalThis.PWNED).toBeUndefined();
-    });
-});
-
-describe("movie download button", () => {
-    const movie = (over = {}) => ({
-        quality: "1080p",
-        size: "2 GB",
-        seeds: 10,
-        peers: 2,
-        magnet: "magnet:?xt=urn:btih:a",
-        ...over,
-    });
-
-    test("renders a labelled magnet button, not a bare icon", () => {
-        const table = renderMovieTable([movie()], ICON);
-        const link = table.querySelector("a");
-        expect(link.classList.contains("its-button")).toBe(true);
-        expect(link.textContent).toContain("Magnet");
-        expect(link.querySelector("img")).not.toBeNull();
-        expect(link.getAttribute("href")).toBe("magnet:?xt=urn:btih:a");
-    });
-
-    test("shows a Source column only when the data carries one", () => {
-        const withSource = renderMovieTable([movie({ source: "TorrentGalaxy" })], ICON);
-        expect(withSource.textContent).toContain("Source");
-        expect(withSource.querySelector(".its-source").textContent).toBe("TorrentGalaxy");
-
-        const without = renderMovieTable([movie()], ICON);
-        expect(without.textContent).not.toContain("Source");
-    });
-
-    test("omits the peers half when the source reports seeders only", () => {
-        const table = renderMovieTable([movie({ peers: 0 })], ICON);
-        expect(table.querySelectorAll(".its-peers")).toHaveLength(0);
-        expect(table.querySelector(".its-seeds").textContent).toBe("10");
-    });
-
-    test("a malicious source label stays inert", () => {
-        const table = renderMovieTable([movie({ source: '<img src=x onerror="globalThis.PWNED=1">' })], ICON);
-        document.body.append(table);
-        expect(table.querySelectorAll("img[onerror]")).toHaveLength(0);
-        expect(globalThis.PWNED).toBeUndefined();
     });
 });
 
@@ -387,34 +111,25 @@ describe("torrent descriptions", () => {
         expect(describeTorrent({ title: "Just.A.Name" })).toBe("Just.A.Name");
         expect(describeTorrent(null)).toBe("");
     });
+});
 
-    test("series magnet links carry the release name as a tooltip", () => {
-        const el = renderSeriesTable(
-            [episode({ title: "Show.S01E01.720p.HDTV.x264-GROUP", quality: "720p", source: "HDTV", seeds: 9 })],
-            ICON,
-        );
-        const link = el.querySelector("a");
-        expect(link.getAttribute("title")).toContain("Show.S01E01.720p.HDTV.x264-GROUP");
+describe("describeTorrent size estimates", () => {
+    test("spells out what an estimated pack size was derived from", () => {
+        const tooltip = describeTorrent({
+            title: "Peacemaker S02 [ E01 - 08 ] 2160p",
+            seeds: 22,
+            size: "~12 GB",
+            sizeBytes: 8 * 1620000000,
+            episodeSizeBytes: 1620000000,
+            episodes: 8,
+            sizeIsEstimate: true,
+        });
+        expect(tooltip).toContain("~12 GB (8 × 1.5 GB)");
     });
 
-    test("repeated qualities are distinguished by their source label", () => {
-        const el = renderSeriesTable(
-            [
-                episode({ episode: 1, quality: "720p", source: "HDTV", magnet: "magnet:?xt=urn:btih:a" }),
-                episode({ episode: 1, quality: "720p", source: "WEB-DL", magnet: "magnet:?xt=urn:btih:b" }),
-            ],
-            ICON,
-        );
-        const sources = [...el.querySelectorAll(".its-src")].map((n) => n.textContent);
-        expect(sources).toEqual(["HDTV", "WEB-DL"]);
-    });
-
-    test("movie magnet buttons carry a tooltip too", () => {
-        const table = renderMovieTable(
-            [{ quality: "1080p", size: "2 GB", seeds: 5, magnet: "magnet:?xt=urn:btih:a", title: "M.1080p.WEB" }],
-            ICON,
-        );
-        expect(table.querySelector("a").getAttribute("title")).toContain("M.1080p.WEB");
+    test("leaves a reported size unannotated", () => {
+        expect(describeTorrent({ title: "Show S01 1080p", size: "60 GB" })).toContain("60 GB");
+        expect(describeTorrent({ title: "Show S01 1080p", size: "60 GB" })).not.toContain("×");
     });
 });
 
@@ -450,263 +165,6 @@ describe("limitPerQuality", () => {
         expect(MOVIE_PER_QUALITY).toBe(3);
         expect(EPISODE_PER_QUALITY).toBe(2);
     });
-
-    test("movie tables cap each quality at three by default", () => {
-        const many = Array.from({ length: 12 }, (_, i) => ({
-            quality: "1080p",
-            seeds: i,
-            magnet: `magnet:?xt=urn:btih:${"a".repeat(39)}${i}`,
-        }));
-        const table = renderMovieTable(many, ICON);
-        expect(table.querySelectorAll("tbody tr")).toHaveLength(MOVIE_PER_QUALITY);
-        // The kept rows are the best seeded; order follows the provider's own
-        // sort, which limitPerQuality deliberately preserves.
-        const seeds = [...table.querySelectorAll(".its-seeds")].map((n) => Number(n.textContent));
-        expect(seeds.sort((a, b) => a - b)).toEqual([9, 10, 11]);
-    });
-
-    test("series episodes cap each quality too", () => {
-        const many = Array.from({ length: 8 }, (_, i) =>
-            episode({ season: 1, episode: 1, quality: "720p", seeds: i, magnet: `magnet:?xt=urn:btih:b${i}` }),
-        );
-        const el = renderSeriesTable(many, ICON);
-        expect(el.querySelectorAll(".its-qualities a")).toHaveLength(2);
-    });
-});
-
-describe("renderSeasonPacks", () => {
-    const pack = (over = {}) => ({
-        quality: "2160p",
-        size: "60 GB",
-        seeds: 40,
-        magnet: "magnet:?xt=urn:btih:a",
-        title: "Show.S01.2160p.BluRay",
-        ...over,
-    });
-
-    test("shows a loading note while the lookup is in flight", () => {
-        const el = renderSeasonPacks([], { magnetIcon: ICON.magnetIcon, season: 1, state: "loading" });
-        expect(el.textContent).toContain("Looking for season packs");
-        expect(el.querySelectorAll("a")).toHaveLength(0);
-    });
-
-    test("labels the season and renders one button per quality", () => {
-        const el = renderSeasonPacks([pack(), pack({ quality: "1080p", magnet: "magnet:?xt=urn:btih:b" })], {
-            magnetIcon: ICON.magnetIcon,
-            season: 3,
-        });
-        expect(el.querySelector(".its-packs-label").textContent).toBe("Full season 3");
-        expect(el.querySelectorAll("a")).toHaveLength(2);
-    });
-
-    test("keeps only the best-seeded pack per quality", () => {
-        const el = renderSeasonPacks(
-            [pack({ seeds: 5, magnet: "magnet:?xt=urn:btih:a" }), pack({ seeds: 90, magnet: "magnet:?xt=urn:btih:b" })],
-            { magnetIcon: ICON.magnetIcon, season: 1 },
-        );
-        expect(el.querySelectorAll("a")).toHaveLength(1);
-        expect(el.querySelector("a").getAttribute("title")).toContain("90 seeders");
-    });
-
-    test("says so when a season has no packs", () => {
-        const el = renderSeasonPacks([], { magnetIcon: ICON.magnetIcon, season: 2 });
-        expect(el.textContent).toContain("No season packs found.");
-    });
-
-    test("drops a pack with an unsafe magnet", () => {
-        const el = renderSeasonPacks([pack({ magnet: "javascript:alert(1)" })], {
-            magnetIcon: ICON.magnetIcon,
-            season: 1,
-        });
-        expect(el.querySelectorAll("a")).toHaveLength(0);
-    });
-
-    test("a malicious pack title stays inert", () => {
-        const el = renderSeasonPacks([pack({ title: '<img src=x onerror="globalThis.PWNED=1">' })], {
-            magnetIcon: ICON.magnetIcon,
-            season: 1,
-        });
-        document.body.append(el);
-        expect(el.querySelectorAll("img[onerror]")).toHaveLength(0);
-        expect(globalThis.PWNED).toBeUndefined();
-    });
-});
-
-describe("unknown-quality info icon", () => {
-    const movie = (over = {}) => ({
-        quality: "1080p",
-        size: "2 GB",
-        seeds: 10,
-        magnet: "magnet:?xt=urn:btih:a",
-        title: "Some.Release.Name.WEB.x264-GROUP",
-        ...over,
-    });
-
-    test("isUnknownQuality flags only unparsed qualities", () => {
-        expect(isUnknownQuality("unknown")).toBe(true);
-        expect(isUnknownQuality(undefined)).toBe(true);
-        expect(isUnknownQuality("")).toBe(true);
-        expect(isUnknownQuality("1080p")).toBe(false);
-    });
-
-    test("adds an info icon carrying the full release name when quality is unknown", () => {
-        const table = renderMovieTable([movie({ quality: "unknown" })], ICON);
-        const info = table.querySelector(".its-info");
-        expect(info).not.toBeNull();
-        expect(info.getAttribute("title")).toBe("Some.Release.Name.WEB.x264-GROUP");
-        expect(info.getAttribute("aria-label")).toBe("Some.Release.Name.WEB.x264-GROUP");
-    });
-
-    test("the icon is keyboard reachable", () => {
-        const table = renderMovieTable([movie({ quality: "unknown" })], ICON);
-        expect(table.querySelector(".its-info").getAttribute("tabindex")).toBe("0");
-    });
-
-    test("no icon when the quality parsed cleanly", () => {
-        const table = renderMovieTable([movie()], ICON);
-        expect(table.querySelector(".its-info")).toBeNull();
-    });
-
-    test("no icon when there is no release name to show", () => {
-        const table = renderMovieTable([movie({ quality: "unknown", title: undefined })], ICON);
-        expect(table.querySelector(".its-info")).toBeNull();
-        expect(table.querySelectorAll("tbody tr")).toHaveLength(1);
-    });
-
-    test("a malicious release name stays inert in the tooltip", () => {
-        const table = renderMovieTable(
-            [movie({ quality: "unknown", title: '<img src=x onerror="globalThis.PWNED=1">' })],
-            ICON,
-        );
-        document.body.append(table);
-        expect(table.querySelectorAll("img[onerror]")).toHaveLength(0);
-        expect(globalThis.PWNED).toBeUndefined();
-        expect(table.querySelector(".its-info").getAttribute("title")).toBe('<img src=x onerror="globalThis.PWNED=1">');
-    });
-
-    test("renderInfoIcon returns null for empty text", () => {
-        expect(renderInfoIcon("")).toBeNull();
-        expect(renderInfoIcon(undefined)).toBeNull();
-    });
-});
-
-describe("seasonOptions", () => {
-    const grouped = (...seasons) => seasons.map((season) => ({ season, episodes: [{ episode: 1, torrents: [] }] }));
-
-    test("fills gaps between indexed seasons", () => {
-        expect(seasonOptions(grouped(1, 4)).map((s) => s.season)).toEqual([1, 2, 3, 4]);
-    });
-
-    test("gap seasons come back with no episodes", () => {
-        const filled = seasonOptions(grouped(1, 3));
-        expect(filled.find((s) => s.season === 2).episodes).toEqual([]);
-        expect(filled.find((s) => s.season === 1).episodes).toHaveLength(1);
-    });
-
-    test("extends to extraSeason when it exceeds what is indexed", () => {
-        expect(seasonOptions(grouped(1, 2), 5).map((s) => s.season)).toEqual([1, 2, 3, 4, 5]);
-    });
-
-    test("ignores an extraSeason lower than what is indexed", () => {
-        expect(seasonOptions(grouped(1, 2, 3), 2).map((s) => s.season)).toEqual([1, 2, 3]);
-    });
-
-    test("keeps a season 0 of specials at the front", () => {
-        const withSpecials = [...grouped(1, 2), { season: 0, episodes: [{ episode: 0, torrents: [] }] }];
-        expect(seasonOptions(withSpecials).map((s) => s.season)).toEqual([0, 1, 2]);
-    });
-
-    test("returns the input unchanged when there is nothing to fill", () => {
-        expect(seasonOptions([])).toEqual([]);
-    });
-
-    test("tolerates a non-numeric extraSeason", () => {
-        expect(seasonOptions(grouped(1, 2), undefined).map((s) => s.season)).toEqual([1, 2]);
-        expect(seasonOptions(grouped(1, 2), NaN).map((s) => s.season)).toEqual([1, 2]);
-    });
-});
-
-describe("describeTorrent size estimates", () => {
-    test("spells out what an estimated pack size was derived from", () => {
-        const tooltip = describeTorrent({
-            title: "Peacemaker S02 [ E01 - 08 ] 2160p",
-            seeds: 22,
-            size: "~12 GB",
-            sizeBytes: 8 * 1620000000,
-            episodeSizeBytes: 1620000000,
-            episodes: 8,
-            sizeIsEstimate: true,
-        });
-        expect(tooltip).toContain("~12 GB (8 × 1.5 GB)");
-    });
-
-    test("leaves a reported size unannotated", () => {
-        expect(describeTorrent({ title: "Show S01 1080p", size: "60 GB" })).toContain("60 GB");
-        expect(describeTorrent({ title: "Show S01 1080p", size: "60 GB" })).not.toContain("×");
-    });
-});
-
-test("seasons numbered by year do not fill the picker with empty options", () => {
-    const options = seasonOptions([
-        { season: 2, episodes: [] },
-        { season: 2024, episodes: [] },
-    ]);
-    expect(options.map((entry) => entry.season)).toEqual([1, 2, 2024]);
-});
-
-test("a failed pack lookup does not claim there are none", () => {
-    expect(renderSeasonPacks([], { season: 1, state: "error" }).textContent).toContain("Could not load");
-});
-
-describe("seasons loaded on demand", () => {
-    const row = { season: 2, episode: 1, quality: "720p", title: "Show S02E01", magnet: "magnet:?xt=urn:btih:a" };
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-    test("loads only the selected season and reports missing episodes", async () => {
-        const asked = [];
-        const loadEpisodes = async (season) => {
-            asked.push(season);
-            return [row];
-        };
-        const el = renderSeriesTable([], {
-            knownSeasons: [
-                { season: 1, count: 10 },
-                { season: 2, count: 8 },
-            ],
-            loadEpisodes,
-        });
-        expect(el.querySelector("select").value).toBe("2");
-        expect(el.querySelector('option[value="1"]').textContent).toBe("1 — 10 episodes");
-        await settle();
-        expect(asked).toEqual([2]);
-        expect(el.querySelector("tbody").textContent).toContain("Show S02E01");
-        expect(el.querySelector("tbody").textContent).toContain("1 of 8 episodes");
-    });
-
-    test("a failed season can be retried by selecting it again", async () => {
-        let attempts = 0;
-        const loadEpisodes = async () => {
-            attempts += 1;
-            if (attempts === 1) throw new Error("HTTP 429");
-            return [row];
-        };
-        const el = renderSeriesTable([], { knownSeasons: [{ season: 2, count: 1 }], loadEpisodes });
-        await settle();
-        expect(el.querySelector("tbody").textContent).toContain("HTTP 429");
-        el.querySelector("select").dispatchEvent(new Event("change"));
-        await settle();
-        expect(el.querySelector("tbody").textContent).toContain("Show S02E01");
-    });
-});
-
-test("daily episodes are listed by date", () => {
-    const rows = [{ season: 2026, episode: 1210, airDate: "2026-12-10", magnet: "magnet:?xt=urn:btih:a", title: "x" }];
-    expect(renderSeriesTable(rows).querySelector("tbody td").textContent).toBe("12-10");
-});
-
-test("an episode that is really a pack says so", () => {
-    const rows = [{ season: 1, episode: 1, quality: "720p", sizeIsPerFile: true, magnet: "magnet:?xt=urn:btih:a" }];
-    expect(renderSeriesTable(rows).querySelector(".its-src").textContent).toBe("pack");
 });
 
 test("a seeded torrent of just this title is kept over a better seeded pack", () => {
@@ -714,4 +172,217 @@ test("a seeded torrent of just this title is kept over a better seeded pack", ()
     const pack = { quality: "720p", seeds: 300, sizeIsPerFile: true };
     expect(limitPerQuality([pack, own], 1)).toEqual([own]);
     expect(limitPerQuality([pack, { ...own, seeds: 0 }], 1)).toEqual([pack]);
+});
+
+test("renderMessage escapes its text and offers a retry only when asked", () => {
+    const node = renderMessage("<b>oops</b>");
+    expect(node.querySelector("b, button")).toBeNull();
+    expect(node.textContent).toBe("<b>oops</b>");
+    expect(renderMessage("x", "retry").querySelector("button").dataset.action).toBe("retry");
+});
+
+describe("renderMovie", () => {
+    const film = (digit, over = {}) => ({
+        title: `Film 1080p WEB ${digit}`,
+        quality: "1080p",
+        size: "2 GB",
+        sizeBytes: 2 * GB,
+        seeds: 50,
+        magnet: magnetOf(digit),
+        ...over,
+    });
+    const draw = (torrents, options) => page(renderMovie(torrents, { imdbID: "tt1", quality: "1080p", ...options }));
+
+    test("recommends the best seeded release that fits, and says why", () => {
+        const node = draw(
+            [
+                film(1),
+                film(2, { seeds: 90, sizeBytes: 40 * GB }),
+                film(3, { seeds: 70 }),
+                film(4, { quality: "720p", seeds: 400 }),
+            ],
+            { maxSizeGB: 15 },
+        );
+        expect(node.querySelector(".its-best a").href).toContain("3".repeat(40));
+        expect(node.querySelector(".its-best-reason").textContent).toBe("Most seeded 1080p under 15 GB70 seeders");
+        expect(node.querySelectorAll(".its-version")).toHaveLength(3);
+    });
+
+    test("says so when the size limit or the quality could not be kept", () => {
+        const reason = (...args) => draw(...args).querySelector(".its-best-reason span").textContent;
+        expect(reason([film(1, { sizeBytes: 40 * GB })], { maxSizeGB: 15 })).toBe("No 1080p version under 15 GB");
+        expect(reason([film(1, { quality: "720p" })])).toBe("No suitable 1080p version, so the closest");
+        expect(reason([film(1, { foreign: true })])).toBe("Only dubbed or foreign versions found");
+        expect(reason([film(1, { seeds: 0 })])).toBe("Nobody is sharing this right now");
+    });
+
+    test("prefers original audio over a better seeded dub, and labels the dub", () => {
+        const node = draw([film(1, { foreign: true, languages: ["Russian"], seeds: 900 }), film(2)]);
+        expect(node.querySelector(".its-best a").href).toContain("2".repeat(40));
+        expect(node.querySelector(".its-version .its-tags").textContent).toBe("WEB · Russian");
+    });
+
+    test("lists five other versions until asked for more", () => {
+        const many = ["2160p", "1080p", "720p"].flatMap((quality, q) =>
+            [1, 2, 3].map((n) => film(q * 3 + n, { quality })),
+        );
+        const node = draw(many);
+        expect(node.querySelectorAll(".its-version")).toHaveLength(5);
+        expect(node.querySelector("[data-action=more]").textContent).toBe("Show 3 more");
+        expect(draw(many, { showAll: true }).querySelectorAll(".its-version")).toHaveLength(8);
+    });
+
+    test("falls back to the release name when nothing else identifies it", () => {
+        const node = draw([film(1), film(2, { quality: "unknown", title: "Mystery" })]);
+        expect(node.querySelector(".its-version strong").textContent).toBe("Other");
+        expect(node.querySelector(".its-version .its-tags").textContent).toBe("Mystery");
+    });
+
+    test("ticks downloads opened before", () => {
+        const node = draw([film(1), film(2, { seeds: 1 })], { opened: new Set([`tt1:${"2".repeat(40)}`]) });
+        expect(node.querySelectorAll(".its-opened")).toHaveLength(1);
+        expect(node.querySelector(".its-version a").getAttribute("aria-label")).toContain("opened before");
+    });
+
+    test("offers nothing for unsafe magnets", () => {
+        const node = draw([film(1, { magnet: "javascript:alert(1)" })]);
+        expect(node.querySelector("a")).toBeNull();
+        expect(node.textContent).toContain("No torrents were found");
+    });
+
+    test("markup in a release name is inert", () => {
+        const title = "<img src=x onerror=alert(1)>";
+        const node = draw([film(1, { title }), film(2, { title, quality: "unknown" })]);
+        expect(node.querySelector("img")).toBeNull();
+        expect(node.querySelector(".its-release").textContent).toBe(title);
+    });
+});
+
+describe("listSeasons", () => {
+    const grouped = (...seasons) => seasons.map((season) => ({ season }));
+
+    test("fills gaps, and adds the seasons Cinemeta knows and the one asked for", () => {
+        expect(listSeasons(grouped(1, 4))).toEqual([1, 2, 3, 4]);
+        expect(listSeasons(grouped(1), [{ season: 3, count: 1 }])).toEqual([1, 2, 3]);
+        expect(listSeasons(grouped(1), [], 3)).toEqual([1, 2, 3]);
+        expect(listSeasons([], undefined, NaN)).toEqual([]);
+    });
+
+    test("keeps specials first and does not fill up to a year", () => {
+        expect(listSeasons(grouped(2, 0, 2024))).toEqual([0, 1, 2, 2024]);
+    });
+});
+
+describe("renderSeries", () => {
+    const draw = (over = {}) =>
+        page(
+            renderSeries({
+                imdbID: "tt1",
+                seasons: [1, 2],
+                season: 1,
+                episodes: groupEpisodes([episode({ sizeBytes: 2 * GB })])[0].episodes,
+                quality: "1080p",
+                ...over,
+            }),
+        );
+
+    test("names episodes and shows which ones have nothing", () => {
+        const fill = {
+            status: "ready",
+            episodes: [
+                { episode: 1, name: "Pilot" },
+                { episode: 2, name: "<b>Two</b>" },
+            ],
+        };
+        const node = draw({ fill });
+        expect(texts(node, ".its-details strong")).toEqual(["Pilot", "<b>Two</b>"]);
+        expect(node.querySelector(".its-missing").textContent).toContain("No torrents found");
+        expect(texts(node, ".its-heading span")).toEqual(["Episodes", "1 of 2"]);
+    });
+
+    test("does not call an episode missing while it is still being searched", () => {
+        const node = draw({ fill: { status: "loading", episodes: [{ episode: 2 }] } });
+        expect(node.querySelector(".its-missing").textContent).toContain("Searching");
+        expect(node.textContent).toContain("Looking for more episodes");
+    });
+
+    test.each([
+        ["an incomplete lookup", { status: "ready", partial: true }],
+        ["a failed lookup", { status: "error" }],
+    ])("offers a retry after %s, keeping the episodes there are", (_name, fill) => {
+        const node = draw({ fill });
+        expect(node.querySelector("[data-action=retry]")).not.toBeNull();
+        expect(node.querySelectorAll(".its-episode")).toHaveLength(1);
+    });
+
+    test("says when older episodes were left out", () => {
+        expect(draw({ fill: { status: "ready", truncated: true } }).textContent).toContain("Older episodes");
+    });
+
+    test("an episode opens in the wanted quality, with the rest a click away", () => {
+        const episodes = groupEpisodes([
+            episode({ quality: "2160p", magnet: magnetOf(1), seeds: 99 }),
+            episode({ quality: "1080p", magnet: magnetOf(2) }),
+            episode({ quality: "720p", magnet: magnetOf(3) }),
+        ])[0].episodes;
+        const node = draw({ episodes });
+        expect(texts(node, ".its-episode a")).toHaveLength(1);
+        expect(node.querySelector(".its-episode a").href).toContain("2".repeat(40));
+        expect(draw({ episodes, expanded: new Set([1]) }).querySelectorAll(".its-others a")).toHaveLength(2);
+    });
+
+    test("daily episodes are listed by date", () => {
+        const rows = [episode({ season: 2026, episode: 1210, airDate: "2026-12-10" })];
+        const node = draw({ season: 2026, seasons: [2026], episodes: groupEpisodes(rows)[0].episodes });
+        expect(texts(node, ".its-details strong")).toEqual(["2026-12-10"]);
+    });
+
+    test("many seasons become a menu", () => {
+        expect(draw().querySelectorAll(".its-season button")).toHaveLength(2);
+        const select = draw({ seasons: [0, 1, 2, 3, 4, 5], season: 3 }).querySelector("select");
+        expect(select.value).toBe("3");
+        expect(select.options[0].textContent).toBe("Specials");
+    });
+
+    describe("whole seasons", () => {
+        const pack = (over) => ({
+            title: "Show S01",
+            quality: "1080p",
+            size: "~10 GB",
+            seeds: 9,
+            magnet: magnetOf(1),
+            ...over,
+        });
+        const packs = (...data) => draw({ packs: { status: "ready", data } });
+
+        test("offers the season alone before a larger pack of several", () => {
+            const several = pack({ multiSeason: true, seeds: 900, magnet: magnetOf(2) });
+            expect(packs(several, pack()).querySelector(".its-best a").href).toContain("1".repeat(40));
+            expect(packs(several).querySelector(".its-best strong").textContent).toBe("Several seasons");
+        });
+
+        test("tells none found from could not be loaded", () => {
+            expect(packs().textContent).toContain("No whole-season download was found");
+            expect(draw({ packs: { status: "error" } }).textContent).toContain("could not be loaded");
+            expect(packs(pack({ magnet: "javascript:alert(1)" })).querySelector(".its-best")).toBeNull();
+        });
+    });
+});
+
+describe("renderLinks", () => {
+    test("renders one inert link per safe site", () => {
+        const node = page(
+            renderLinks([
+                { label: "<b>A</b>", url: "https://a.to/" },
+                { label: "Bad", url: "javascript:alert(1)" },
+                null,
+            ]),
+        );
+        expect(texts(node, "a")).toEqual(["<b>A</b>"]);
+        expect(node.querySelector("a").rel).toBe("noopener noreferrer");
+    });
+
+    test("leaves nothing behind without sites", () => {
+        expect(renderLinks([])).toEqual([]);
+    });
 });

@@ -40,6 +40,19 @@ test("skips episodes that have not aired yet but keeps undated ones", async () =
     await expect(fetchEpisodeList("tt1", { fetchJsonImpl, now: NOW })).resolves.toEqual([{ season: 3, episode: 2 }]);
 });
 
+test("keeps real episode names, not placeholders", async () => {
+    const videos = [
+        { season: 1, episode: 1, name: " Pilot " },
+        { season: 1, episode: 2, name: "Episode 2" },
+        { season: 1, episode: 3, name: 7 },
+    ];
+    await expect(fetchEpisodeList("tt1", { fetchJsonImpl: async () => meta(videos), now: NOW })).resolves.toEqual([
+        { season: 1, episode: 1, name: "Pilot" },
+        { season: 1, episode: 2 },
+        { season: 1, episode: 3 },
+    ]);
+});
+
 test("tolerates a payload with no videos", async () => {
     await expect(fetchEpisodeList("tt1", { fetchJsonImpl: async () => ({}), now: NOW })).resolves.toEqual([]);
 });

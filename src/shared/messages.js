@@ -1,5 +1,8 @@
 export const MESSAGE_TYPES = { MOVIE: "movie", SERIES: "series", SEASON: "season", EPISODES: "episodes" };
 
+/** Asks the background to open the settings; a page cannot do so itself. */
+export const OPEN_SETTINGS = "settings";
+
 export function ok(data) {
     return { ok: true, data };
 }

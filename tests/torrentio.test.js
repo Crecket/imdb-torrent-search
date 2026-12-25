@@ -152,7 +152,7 @@ describe("fetchEpisodeTorrents", () => {
             "https://torrentio.strem.fun/stream/series/tt0944947:1:1.json",
             "https://torrentio.strem.fun/stream/series/tt0944947:1:2.json",
         ]);
-        expect(result).toEqual([
+        expect(result.data).toEqual([
             {
                 season: 1,
                 episode: 2,
@@ -175,7 +175,7 @@ describe("fetchEpisodeTorrents", () => {
 
         const result = await fetchEpisodeTorrents("tt1", 1, { fetchJsonImpl, listEpisodes });
 
-        expect(result.map((row) => row.title)).toEqual(["Show.S01E01.720p.HDTV"]);
+        expect(result.data.map((row) => row.title)).toEqual(["Show.S01E01.720p.HDTV"]);
     });
 
     test("skips an episode that fails while others succeed", async () => {
@@ -188,7 +188,7 @@ describe("fetchEpisodeTorrents", () => {
             { season: 1, episode: 2 },
         ];
 
-        await expect(fetchEpisodeTorrents("tt1", 1, { fetchJsonImpl, listEpisodes })).resolves.toHaveLength(1);
+        expect((await fetchEpisodeTorrents("tt1", 1, { fetchJsonImpl, listEpisodes })).data).toHaveLength(1);
     });
 
     test("throws when every episode request fails", async () => {
@@ -231,7 +231,9 @@ describe("fetchEpisodeTorrents limits", () => {
 
     test("asks only for the wanted season, and its newest episodes", async () => {
         const fetchJsonImpl = jest.fn(async () => ({ streams: [] }));
-        await fetchEpisodeTorrents("tt1", 2, { fetchJsonImpl, listEpisodes });
+        const result = await fetchEpisodeTorrents("tt1", 2, { fetchJsonImpl, listEpisodes });
+        expect(result.truncated).toBe(true);
+        expect(result.episodes).toHaveLength(MAX_EPISODES);
         expect(fetchJsonImpl).toHaveBeenCalledTimes(MAX_EPISODES);
         expect(fetchJsonImpl.mock.calls.at(-1)[0]).toContain(":2:250.json");
     });
@@ -266,4 +268,28 @@ test("one broken release does not hide the others", async () => {
     const result = await fetchMovieTorrents("tt1", { fetchJsonImpl: async () => ({ streams }) });
     expect(result.map((torrent) => torrent.quality)).toEqual(["2160p", "1080p", "720p"]);
     expect(result[1].magnet).toContain("Film%20%EF%BF%BD%201080p");
+});
+
+test("asks only for episodes the page lacks, but names them all", async () => {
+    const fetchJsonImpl = jest.fn(async () => ({ streams: [] }));
+    const listEpisodes = async () => [
+        { season: 1, episode: 1, name: "Pilot" },
+        { season: 1, episode: 2 },
+        { season: 1, episode: 3, name: "Finale" },
+    ];
+    const result = await fetchEpisodeTorrents("tt1", 1, { fetchJsonImpl, listEpisodes, have: [1, 3] });
+    expect(fetchJsonImpl.mock.calls.map(([url]) => url)).toEqual([expect.stringContaining(":1:2.json")]);
+    expect(result).toEqual({
+        data: [],
+        episodes: [{ episode: 1, name: "Pilot" }, { episode: 2 }, { episode: 3, name: "Finale" }],
+        truncated: false,
+    });
+});
+
+test("marks releases without English audio", () => {
+    const read = (title) => parseStream({ title, infoHash: "a".repeat(40) });
+    expect(read("Film 1080p\n👤 5\n🇷🇺 / 🇺🇦")).toMatchObject({ foreign: true, languages: ["Russian", "Ukrainian"] });
+    expect(read("Film 1080p\n👤 5\n🇬🇧 / 🇫🇷").foreign).toBeUndefined();
+    expect(read("Film 1080p\n👤 5").foreign).toBeUndefined();
+    expect(read("Film PLDUB 1080p\n👤 5").foreign).toBe(true);
 });

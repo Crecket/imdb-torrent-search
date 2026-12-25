@@ -1,6 +1,6 @@
 # Chrome Web Store assets
 
-Generated for v2.0.0. All are 24-bit PNG with no alpha channel, as the store
+Generated for v2.0.0, so the screenshots show the old results table and need retaking for the side panel. All are 24-bit PNG with no alpha channel, as the store
 requires.
 
 | File                               | Size     | Slot                                          |

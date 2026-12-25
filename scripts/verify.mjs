@@ -99,10 +99,12 @@ await checkSources(
         [
             "Cinemeta + Torrentio",
             // Three episodes are enough to prove the chain without a request per episode.
-            () =>
-                fetchEpisodeTorrents(seriesId, 1, {
-                    listEpisodes: async (id) => (await fetchEpisodeList(id)).slice(0, 3),
-                }),
+            async () =>
+                (
+                    await fetchEpisodeTorrents(seriesId, 1, {
+                        listEpisodes: async (id) => (await fetchEpisodeList(id)).slice(0, 3),
+                    })
+                ).data,
         ],
     ],
     (torrents) => ` across seasons ${[...new Set(torrents.map((t) => t.season))].sort((x, y) => x - y).join(", ")}`,

@@ -85,34 +85,46 @@ function normalise(row) {
     };
 }
 
+/** Pages asked for at once when the first one says there are more. */
+const PAGE_CONCURRENCY = 4;
+
 /**
  * Fetch every episode torrent for a series, paging until a short page arrives
  * or MAX_PAGES is reached. Rejects on network failure so the caller can report
  * it rather than waiting forever. A later page failing keeps the pages already
  * fetched and calls `onPartial`.
+ *
+ * `torrents_count` in the answer only decides how many pages are asked for
+ * together, never when to stop, so a wrong count costs time and not results.
  */
 export async function fetchSeriesTorrents(imdbID, { fetchJsonImpl = fetchJson, maxPages = MAX_PAGES, onPartial } = {}) {
     const numericId = String(imdbID).replace(/[^0-9]/g, "");
     const collected = [];
+    let expectedPages = 1;
 
-    for (let page = 1; page <= maxPages; page += 1) {
-        const url = `${EZTV_BASE}?limit=${PAGE_SIZE}&imdb_id=${numericId}&page=${page}`;
-        let payload;
-        try {
-            payload = await fetchJsonImpl(url);
-        } catch (error) {
-            if (collected.length === 0) throw error;
-            onPartial?.(error);
-            break;
+    for (let page = 1; page <= maxPages;) {
+        const size = Math.min(PAGE_CONCURRENCY, maxPages - page + 1, Math.max(1, expectedPages - page + 1));
+        const batch = await Promise.allSettled(
+            Array.from({ length: size }, async (_, index) =>
+                fetchJsonImpl(`${EZTV_BASE}?limit=${PAGE_SIZE}&imdb_id=${numericId}&page=${page + index}`),
+            ),
+        );
+        page += size;
+
+        for (const { status, value: payload, reason } of batch) {
+            if (status === "rejected") {
+                if (collected.length === 0) throw reason;
+                onPartial?.(reason);
+                return collected;
+            }
+            const rows = Array.isArray(payload?.torrents) ? payload.torrents : [];
+            for (const row of rows.slice(0, PAGE_SIZE)) {
+                const torrent = row && normalise(row);
+                if (torrent?.magnet) collected.push(torrent);
+            }
+            if (rows.length < PAGE_SIZE) return collected;
+            expectedPages = Math.ceil(Number(payload.torrents_count) / PAGE_SIZE) || 1;
         }
-        const rows = Array.isArray(payload?.torrents) ? payload.torrents : [];
-
-        for (const row of rows.slice(0, PAGE_SIZE)) {
-            const torrent = row && normalise(row);
-            if (torrent?.magnet) collected.push(torrent);
-        }
-
-        if (rows.length < PAGE_SIZE) break;
     }
 
     return collected;

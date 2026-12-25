@@ -46,7 +46,7 @@ beforeAll(async () => {
             sendMessage: jest.fn((message) => respond(message)),
         },
         storage: {
-            local: { get: async () => settings },
+            local: { get: async () => settings, set: jest.fn(async () => {}) },
             onChanged: { addListener: (fn) => (onSettingsChanged = fn) },
         },
     };
@@ -81,7 +81,7 @@ test("a re-rendered title keeps an open panel open", async () => {
     rerenderHero();
     await settle();
     expect($(ICON).getAttribute("aria-expanded")).toBe("true");
-    expect($(PANEL).textContent).toContain("No direct torrents");
+    expect($(PANEL).textContent).toContain("No torrents were found");
 });
 
 test("a re-rendered title does not reopen a panel the viewer closed", async () => {
@@ -96,32 +96,133 @@ test("a re-rendered title does not reopen a panel the viewer closed", async () =
 
 test("losing only the title node never leaves two panels", async () => {
     await open("Movie");
+    press();
     $("h1").outerHTML = '<h1 data-testid="hero__pageTitle">Show</h1>';
     await settle();
     expect(document.querySelectorAll(PANEL)).toHaveLength(1);
+    expect(document.querySelectorAll(ICON)).toHaveLength(1);
 });
 
-test("a background refresh keeps the season the viewer jumped to", async () => {
-    const rows = [{ season: 1, episode: 1, quality: "720p", magnet, title: "Show S01E01" }];
+const rowsOf = (...seasons) =>
+    seasons.map((season) => ({ season, episode: 1, quality: "1080p", seeds: 3, magnet, title: "Show" }));
+
+test("a background refresh keeps the season the viewer chose, and keyboard focus", async () => {
     let finishRefresh;
     respond = (message) => {
-        if (message.type === "season") return Promise.resolve({ ok: true, data: { data: [] } });
-        const reply = { ok: true, data: { data: rows, fetchedAt: Date.now(), stale: !message.revalidate } };
+        if (message.type !== "series") return Promise.resolve({ ok: true, data: { data: [], episodes: [] } });
+        const data = { data: rowsOf(1, 2), fetchedAt: Date.now(), stale: !message.revalidate };
         return message.revalidate
-            ? new Promise((resolve) => (finishRefresh = () => resolve(reply)))
-            : Promise.resolve(reply);
+            ? new Promise((resolve) => (finishRefresh = () => resolve({ ok: true, data })))
+            : Promise.resolve({ ok: true, data });
     };
     await open("TVSeries");
     press();
     await settle();
-    $(".its-season-jump-input").value = "5";
-    $(".its-season-jump").dispatchEvent(new Event("submit", { cancelable: true }));
-    $(".its-season-select").focus();
+    const chosen = () => $('.its-season [aria-pressed="true"]');
+    expect(chosen().textContent).toBe("Season 2");
+    expect($(".its-status").textContent).toBe("Updating…");
+    $('.its-season [data-value="1"]').focus();
+    $('.its-season [data-value="1"]').click();
     finishRefresh();
     await settle();
-    expect($(".its-status").textContent).toBe("Updated just now.");
-    expect($(".its-season-select").value).toBe("5");
-    expect(document.activeElement).toBe($(".its-season-select"));
+    expect($(".its-status").textContent).toBe("Updated just now");
+    expect(chosen().textContent).toBe("Season 1");
+    expect(document.activeElement).toBe(chosen());
+});
+
+test("opens at the latest real season, not at stray releases EZTV files later", async () => {
+    respond = async ({ type }) => ({
+        ok: true,
+        data: {
+            data: type === "series" ? rowsOf(1, 9, 2025) : [],
+            seasons: [
+                { season: 1, count: 1 },
+                { season: 5, count: 1 },
+            ],
+        },
+    });
+    await open("TVSeries");
+    press();
+    await settle();
+    expect($(".its-select").value).toBe("5");
+});
+
+test("fills an incomplete season, and retries what failed", async () => {
+    let attempts = 0;
+    respond = async (message) => {
+        if (message.type === "series") {
+            return { ok: true, data: { data: rowsOf(1), seasons: [{ season: 1, count: 2 }], fetchedAt: Date.now() } };
+        }
+        if (message.type === "season") return { ok: true, data: { data: [] } };
+        attempts += 1;
+        const found = attempts > 1 ? [{ ...rowsOf(1)[0], episode: 2 }] : [];
+        const episodes = [
+            { episode: 1, name: "Pilot" },
+            { episode: 2, name: "Second" },
+        ];
+        return { ok: true, data: { data: found, episodes, partial: attempts === 1 } };
+    };
+    await open("TVSeries");
+    press();
+    await settle();
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "episodes", have: [1] }));
+    expect(document.querySelectorAll(".its-missing")).toHaveLength(1);
+    $("[data-action=retry]").click();
+    await settle();
+    expect(document.querySelectorAll(".its-missing")).toHaveLength(0);
+    expect($(PANEL).textContent).toContain("Second");
+    expect($("[data-action=retry]")).toBeNull();
+});
+
+test("opens beside the page or in it, and follows the setting live", async () => {
+    await open("Movie");
+    press();
+    await settle();
+    expect($(PANEL).parentElement).toBe(document.body);
+    await changeSettings({ view: "inline" });
+    expect($(PANEL).parentElement.id).toBe("hero");
+    rerenderHero();
+    await settle();
+    expect($(PANEL).parentElement.id).toBe("hero");
+    expect($(PANEL).textContent).toContain("No torrents were found");
+    await changeSettings({ view: "drawer" });
+});
+
+test("Escape closes the panel and returns focus, but not from IMDb's own fields", async () => {
+    await open("Movie");
+    press();
+    $("#hero").insertAdjacentHTML("beforeend", "<input />");
+    const escape = (node) => node.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    escape($("input"));
+    expect($(PANEL)).not.toBeNull();
+    escape($("[data-action=close]"));
+    expect($(PANEL)).toBeNull();
+    expect(document.activeElement).toBe($(ICON));
+});
+
+test("remembers an opened download", async () => {
+    respond = async () => ({ ok: true, data: { data: rowsOf(1), fetchedAt: Date.now() } });
+    await open("Movie");
+    press();
+    await settle();
+    const link = $(".its-best a");
+    link.addEventListener("click", (event) => event.preventDefault());
+    link.click();
+    await settle();
+    expect($(".its-opened")).not.toBeNull();
+    expect(chrome.storage.local.set).toHaveBeenCalledWith({ opened: [expect.stringContaining("a".repeat(40))] });
+});
+
+test("a failed lookup says why and can be tried again", async () => {
+    respond = async () => ({ ok: false, error: "offline" });
+    await open("Movie");
+    press();
+    await settle();
+    expect($(PANEL).textContent).toContain("offline");
+    respond = async () => ({ ok: true, data: { data: rowsOf(1), fetchedAt: Date.now() } });
+    $(".its-body [data-action=refresh]").click();
+    await settle();
+    expect($(".its-best")).not.toBeNull();
 });
 
 test("changing the links setting does not reload results", async () => {
@@ -130,8 +231,8 @@ test("changing the links setting does not reload results", async () => {
     await settle();
     chrome.runtime.sendMessage.mockClear();
     await changeSettings({ displayLinks: false });
-    expect($(".its-links")).toBeNull();
-    expect($(PANEL).textContent).toContain("No direct torrents");
+    expect($(".its-links").childElementCount).toBe(0);
+    expect($(PANEL).textContent).toContain("No torrents were found");
     expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
 });
 
@@ -158,7 +259,7 @@ test("an episode page looks up its show, opened at that season", async () => {
     await settle();
     expect(chrome.runtime.sendMessage.mock.calls.map(([message]) => message)).toEqual([
         { type: "series", imdbID: "tt0944947" },
-        { type: "episodes", imdbID: "tt0944947", season: 2 },
+        { type: "episodes", imdbID: "tt0944947", season: 2, have: [] },
         { type: "season", imdbID: "tt0944947", season: 2, episodeCount: 9 },
     ]);
 });
@@ -171,7 +272,7 @@ test("a season numbered by year does not ask for season packs", async () => {
     press();
     await settle();
     expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
-    expect($(".its-packs")).toBeNull();
+    expect($(PANEL).textContent).toContain("2026-12-10");
 });
 
 test("a script on the page cannot open the panel", async () => {

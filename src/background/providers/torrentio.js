@@ -1,6 +1,7 @@
 import { fetchJson } from "../http.js";
 import { toMagnet } from "../magnet.js";
 import { formatBytes } from "../../shared/format.js";
+import { readAudio } from "../../shared/releases.js";
 import { fetchEpisodeList } from "./cinemeta.js";
 import { parseSource } from "./eztv.js";
 
@@ -74,6 +75,7 @@ export function parseStream(stream) {
         seeds,
         peers: 0, // Torrentio reports seeders only
         magnet,
+        ...readAudio(title),
     };
 }
 
@@ -165,6 +167,7 @@ export async function fetchSeasonPacks(imdbID, season, { fetchJsonImpl = fetchJs
         .map(parseStream)
         .filter(Boolean)
         .map((pack) => withPackSize(pack, episodeCount))
+        .map((pack) => (isMultiSeasonPack(pack.title) ? { ...pack, multiSeason: true } : pack))
         .sort((a, b) => (QUALITY_RANK[b.quality] ?? -1) - (QUALITY_RANK[a.quality] ?? -1) || b.seeds - a.seeds);
 }
 
@@ -193,8 +196,10 @@ export const MAX_EPISODES = 60;
 const EPISODE_CONCURRENCY = 6;
 
 /**
- * One season's episode torrents, in EZTV's row shape so the same table
- * renders either source.
+ * One season's episodes, and the torrents of those not in `have`, in EZTV's row
+ * shape so the same list renders either source. Returns { data, episodes,
+ * truncated }: `episodes` names what the season holds, and `truncated` says that
+ * older episodes were left out.
  *
  * Torrentio keys series streams by episode, so the episode list comes from
  * Cinemeta and each episode is a request of its own. Season packs are dropped:
@@ -204,10 +209,18 @@ const EPISODE_CONCURRENCY = 6;
 export async function fetchEpisodeTorrents(
     imdbID,
     season,
-    { fetchJsonImpl = fetchJson, listEpisodes = fetchEpisodeList, concurrency = EPISODE_CONCURRENCY, onPartial } = {},
+    {
+        fetchJsonImpl = fetchJson,
+        listEpisodes = fetchEpisodeList,
+        concurrency = EPISODE_CONCURRENCY,
+        have = [],
+        onPartial,
+    } = {},
 ) {
-    const listed = await listEpisodes(imdbID);
-    const episodes = listed.filter((entry) => entry.season === season).slice(-MAX_EPISODES);
+    const listed = (await listEpisodes(imdbID)).filter((entry) => entry.season === season);
+    const known = new Set(have);
+    const missing = listed.filter(({ episode }) => !known.has(episode));
+    const episodes = missing.slice(-MAX_EPISODES);
     const collected = [];
     let failures = 0;
     let succeeded = 0;
@@ -240,6 +253,7 @@ export async function fetchEpisodeTorrents(
                 peers: parsed.peers,
                 sizeBytes: parsed.sizeBytes,
                 ...(parsed.sizeIsPerFile && { sizeIsPerFile: true }),
+                ...(parsed.foreign && { foreign: true, languages: parsed.languages }),
             });
         }
     };
@@ -264,5 +278,13 @@ export async function fetchEpisodeTorrents(
 
     if (failures > 0 && succeeded === 0) throw lastError;
     if (failures > 0) onPartial?.(lastError);
-    return collected;
+
+    const wanted = new Set(episodes);
+    return {
+        data: collected,
+        episodes: listed
+            .filter((entry) => wanted.has(entry) || known.has(entry.episode))
+            .map(({ episode, name }) => ({ episode, ...(name && { name }) })),
+        truncated: missing.length > episodes.length,
+    };
 }

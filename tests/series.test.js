@@ -11,11 +11,31 @@ const listed = async () => [
     { season: 2, episode: 1 },
 ];
 
-test("uses EZTV when it returns torrents and never touches the fallback", async () => {
-    const listEpisodes = jest.fn(listed);
-    const result = await fetchSeriesTorrents("tt1", { eztv: async () => [torrent(1, 1)], listEpisodes });
-    expect(result).toEqual({ data: [torrent(1, 1)], partial: false });
-    expect(listEpisodes).not.toHaveBeenCalled();
+const seasons = [
+    { season: 1, count: 2 },
+    { season: 2, count: 1 },
+];
+
+test("adds the full season list to what EZTV has", async () => {
+    const result = await fetchSeriesTorrents("tt1", { eztv: async () => [torrent(1, 1)], listEpisodes: listed });
+    expect(result).toEqual({ data: [torrent(1, 1)], partial: false, seasons });
+});
+
+test.each([
+    ["fails", fails("timeout")],
+    ["hangs", () => new Promise(() => {})],
+])("shows EZTV's torrents when the season list %s", async (_name, listEpisodes) => {
+    const eztv = async () => [torrent(1, 1)];
+    const result = await fetchSeriesTorrents("tt1", { eztv, listEpisodes, graceMs: 5 });
+    expect(result).toEqual({ data: [torrent(1, 1)], partial: false, seasons: undefined });
+});
+
+test("a daily show gets no numbered seasons, one stray dated release does not make it daily", async () => {
+    const dated = { ...torrent(2026, 1210), airDate: "2026-12-10" };
+    const look = async (rows) =>
+        (await fetchSeriesTorrents("tt1", { eztv: async () => rows, listEpisodes: listed })).seasons;
+    expect(await look([dated, dated, torrent(1, 1)])).toBeUndefined();
+    expect(await look([dated, torrent(1, 1), torrent(1, 2)])).toEqual(seasons);
 });
 
 test("passes on that EZTV stopped part way", async () => {
@@ -23,7 +43,7 @@ test("passes on that EZTV stopped part way", async () => {
         onPartial();
         return [torrent(1, 1)];
     };
-    await expect(fetchSeriesTorrents("tt1", { eztv })).resolves.toMatchObject({ partial: true });
+    await expect(fetchSeriesTorrents("tt1", { eztv, listEpisodes: listed })).resolves.toMatchObject({ partial: true });
 });
 
 test.each([

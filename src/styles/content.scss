@@ -1,475 +1,599 @@
-// The panel owns every colour it uses.
+// The panel owns every colour and size it uses.
 //
-// IMDb renders title pages on a near-black background and restyles anchors to
-// its own blue, so anything translucent or inherited here ends up unreadable.
-// Nothing below relies on inheritance from the host page.
+// IMDb restyles buttons, links and lists for its own near-black pages, so
+// everything below starts from the reset under the panel's id, which outranks
+// IMDb's class rules. Nothing relies on inheritance from the host page.
 
 $accent: #f5c518; // IMDb yellow
+$accent-hover: #ffd83d;
+$on-accent: #000;
 
-// Dark surface, matching IMDb's current title pages.
-$panel-bg: #1a1a1c;
-$panel-fg: #e8e8ea;
-$panel-muted: #a5a8ad;
-$panel-border: #3a3a3e;
-$panel-row-hover: #26262a;
-$panel-chip: #2a2a2e;
-$seeds: #4ade80;
-$peers: #f87171;
+$bg: #121213;
+$surface: #1b1b1d;
+$surface-hover: #252528;
+$line: #323236;
+$fg: #f1f1f2;
+$muted: #a6a8ae;
+$high: #5bd28a;
+$medium: #e5b94c;
+$low: #e8776f;
+
+$font:
+    Roboto,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+
+@mixin focus-ring {
+    &:focus-visible {
+        outline: 2px solid $accent;
+        outline-offset: 2px;
+    }
+}
+
+@mixin icon {
+    .its-icon {
+        flex: none;
+        width: 18px;
+        height: 18px;
+        fill: none;
+        stroke: currentcolor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+    }
+
+    .its-icon-magnet {
+        stroke-width: 4.5;
+        stroke-linecap: butt;
+    }
+}
 
 #imdb-torrent-search-icon {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    padding: 3px;
-    margin-left: 8px;
-    border: 0;
-    border-radius: 5px;
-    background: transparent;
-    cursor: pointer;
+    gap: 9px;
+    height: 36px;
+    margin: 0 0 0 16px;
+    padding: 0 14px;
+    border: 1px solid #63646b;
+    border-radius: 18px;
+    background: #161617;
+    color: $fg;
+    font: 600 14px/1 $font;
+    letter-spacing: normal;
+    text-transform: none;
     vertical-align: middle;
-    line-height: 0;
-    opacity: 0.75;
-    transition:
-        opacity 0.15s ease,
-        background 0.15s ease;
+    cursor: pointer;
 
-    img {
-        width: 20px;
-        height: 20px;
-        display: block;
-    }
+    @include icon;
+    @include focus-ring;
 
     &:hover {
-        opacity: 1;
-        background: rgba(127, 127, 127, 0.22);
+        border-color: $accent;
     }
 
-    &:focus-visible {
-        opacity: 1;
-        outline: 2px solid $accent;
-        outline-offset: 1px;
+    &[aria-expanded="true"] {
+        border-color: $accent;
+        background: $accent;
+        color: $on-accent;
     }
 }
 
-#imdb-torrent-search-panel:not(:empty) {
-    margin: 12px 0;
-    padding: 12px 14px;
-    border: 1px solid $panel-border;
-    border-radius: 8px;
-    background: $panel-bg;
-    color: $panel-fg;
+#imdb-torrent-search-panel {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    border: 1px solid $line;
+    background: $bg;
+    color: $fg;
     color-scheme: dark;
-    font-family:
-        system-ui,
-        -apple-system,
-        "Segoe UI",
-        Roboto,
-        sans-serif;
-    font-size: 13px;
-    line-height: 1.55;
+    font: 400 14px/1.45 $font;
+    letter-spacing: normal;
     text-align: left;
 
-    // IMDb styles descendant anchors globally; override rather than inherit.
-    a,
-    a:link,
-    a:visited,
-    a:hover,
-    a:active {
-        color: $accent;
-        text-decoration: none;
+    &:focus {
+        outline: 0;
     }
 
-    a:hover {
-        text-decoration: underline;
+    @include icon;
+
+    *,
+    *::before,
+    *::after {
+        box-sizing: border-box;
     }
+
+    p,
+    ul,
+    h2 {
+        margin: 0;
+        padding: 0;
+        color: inherit;
+        font: inherit;
+        letter-spacing: normal;
+        list-style: none;
+    }
+
+    li {
+        margin: 0;
+        list-style: none;
+
+        &::before {
+            content: none;
+        }
+    }
+
+    strong {
+        font-weight: 600;
+    }
+
+    button,
+    select,
+    a,
+    a:visited {
+        margin: 0;
+        color: $fg;
+        font: inherit;
+        letter-spacing: normal;
+        text-decoration: none;
+        text-transform: none;
+        cursor: pointer;
+
+        @include focus-ring;
+    }
+
+    button {
+        padding: 0;
+        border: 0;
+        background: none;
+    }
+
+    // --- where it opens -----------------------------------------------------
+
+    // Beside the page rather than in it, so opening it moves nothing.
+    &.its-drawer {
+        position: fixed;
+        z-index: 2147483000;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 440px;
+        border-width: 0 0 0 1px;
+        box-shadow: -18px 0 50px rgb(0 0 0 / 55%);
+        animation: its-slide-in 0.2s ease-out;
+    }
+
+    &.its-inline {
+        position: relative;
+        max-height: 620px;
+        margin: 16px 0;
+        border-radius: 12px;
+        overflow: hidden;
+    }
+
+    // --- top ----------------------------------------------------------------
+
+    .its-head {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 14px 12px 10px 20px;
+    }
+
+    .its-title {
+        flex: 1;
+        min-width: 0;
+
+        strong {
+            display: block;
+            overflow: hidden;
+            font-size: 17px;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+    }
+
+    .its-status {
+        display: block;
+        min-height: 18px;
+        color: $muted;
+        font-size: 12px;
+
+        &[data-tone="error"] {
+            color: $low;
+        }
+    }
+
+    .its-icon-button {
+        display: grid;
+        flex: none;
+        place-items: center;
+        width: 36px;
+        height: 36px;
+        border-radius: 8px;
+        color: $muted;
+
+        &:hover {
+            background: $surface-hover;
+            color: $fg;
+        }
+
+        &[aria-expanded="true"] .its-icon {
+            transform: rotate(180deg);
+        }
+    }
+
+    .its-body {
+        flex: 1;
+        min-height: 0;
+        padding: 4px 20px 24px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-color: #4a4a50 transparent;
+    }
+
+    // --- choices ------------------------------------------------------------
+
+    .its-choices {
+        display: flex;
+        gap: 6px;
+        margin-bottom: 14px;
+
+        button {
+            flex: 1;
+            height: 36px;
+            border: 1px solid $line;
+            border-radius: 8px;
+            color: $muted;
+            font-weight: 600;
+            white-space: nowrap;
+
+            &:hover {
+                color: $fg;
+            }
+
+            &[aria-pressed="true"] {
+                border-color: $fg;
+                background: $fg;
+                color: #111;
+            }
+        }
+    }
+
+    .its-season {
+        margin-bottom: 10px;
+
+        button {
+            flex: none;
+            padding: 0 14px;
+            border-color: transparent;
+
+            &[aria-pressed="true"] {
+                border-color: transparent;
+                background: $surface-hover;
+                color: $fg;
+            }
+        }
+    }
+
+    .its-select-wrap {
+        position: relative;
+        margin-bottom: 10px;
+
+        &::after {
+            content: "";
+            position: absolute;
+            top: 13px;
+            right: 15px;
+            width: 7px;
+            height: 7px;
+            border: solid $muted;
+            border-width: 0 2px 2px 0;
+            transform: rotate(45deg);
+            pointer-events: none;
+        }
+    }
+
+    .its-select {
+        appearance: none;
+        width: 100%;
+        height: 38px;
+        padding: 0 34px 0 12px;
+        border: 1px solid $line;
+        border-radius: 8px;
+        background: $surface-hover;
+        font-weight: 600;
+
+        option {
+            background: $bg;
+            color: $fg;
+        }
+    }
+
+    // --- recommended download -----------------------------------------------
+
+    .its-best {
+        margin-bottom: 20px;
+        padding: 16px;
+        border-radius: 12px;
+        background: $surface;
+    }
+
+    .its-best-title {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 2px 12px;
+
+        strong {
+            font-size: 30px;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            line-height: 1.15;
+        }
+    }
+
+    .its-best-size {
+        color: $muted;
+        font-size: 18px;
+    }
+
+    .its-best-reason {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 2px 14px;
+        margin-top: 6px;
+    }
+
+    .its-release {
+        color: $muted;
+        font-size: 12px;
+        overflow-wrap: anywhere;
+    }
+
+    .its-actions {
+        display: flex;
+        gap: 8px;
+        margin-top: 14px;
+
+        .its-square-button {
+            width: 44px;
+            height: 44px;
+        }
+    }
+
+    a.its-main-button {
+        display: flex;
+        flex: 1;
+        align-items: center;
+        justify-content: center;
+        gap: 9px;
+        height: 44px;
+        border-radius: 9px;
+        background: $accent;
+        color: $on-accent;
+        font-size: 15px;
+        font-weight: 700;
+
+        &:hover {
+            background: $accent-hover;
+        }
+    }
+
+    .its-square-button {
+        display: grid;
+        flex: none;
+        place-items: center;
+        width: 38px;
+        height: 36px;
+        border: 1px solid $line;
+        border-radius: 8px;
+
+        &:hover {
+            border-color: $accent;
+        }
+
+        &.its-opened {
+            border-color: $high;
+            color: $high;
+        }
+    }
+
+    // --- lists --------------------------------------------------------------
+
+    .its-heading {
+        display: flex;
+        justify-content: space-between;
+        margin-bottom: 6px;
+        font-weight: 600;
+
+        span + span {
+            color: $muted;
+            font-weight: 400;
+        }
+    }
+
+    .its-version,
+    .its-episode {
+        display: grid;
+        align-items: center;
+        padding: 10px 0;
+        border-top: 1px solid $line;
+    }
+
+    .its-version {
+        grid-template-columns: 58px minmax(0, 1fr) auto auto;
+        gap: 12px;
+    }
+
+    .its-episode {
+        grid-template-columns: minmax(22px, auto) minmax(0, 1fr) auto auto;
+        gap: 0 10px;
+    }
+
+    .its-details {
+        min-width: 0;
+
+        > * {
+            display: block;
+        }
+
+        strong {
+            font-weight: 500;
+            overflow-wrap: anywhere;
+        }
+    }
+
+    .its-tags {
+        overflow: hidden;
+        color: $muted;
+        font-size: 12px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+
+        .its-seeders {
+            margin-left: 10px;
+        }
+    }
+
+    .its-number {
+        color: $muted;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .its-seen strong,
+    .its-missing strong {
+        color: $muted;
+    }
+
+    .its-seeders {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+
+        &::before {
+            content: "";
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: $low;
+        }
+
+        &[data-level="medium"]::before {
+            background: $medium;
+        }
+
+        &[data-level="high"]::before {
+            background: $high;
+        }
+    }
+
+    .its-others {
+        display: grid;
+        grid-column: 2 / -1;
+        gap: 4px;
+        padding: 10px 0 4px;
+
+        a {
+            display: flex;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 8px 10px;
+            border-radius: 7px;
+            background: $surface;
+            font-size: 13px;
+
+            &:hover {
+                background: $surface-hover;
+            }
+        }
+    }
+
+    // --- messages -----------------------------------------------------------
 
     .its-message {
-        margin: 6px 0;
-        color: $panel-fg;
+        padding: 14px 0;
     }
+
+    .its-note {
+        padding: 0 0 14px;
+        color: $muted;
+    }
+
+    .its-list + .its-note {
+        padding: 14px 0 0;
+    }
+
+    .its-text-button {
+        padding: 10px 0;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+    }
+
+    .its-toast {
+        position: absolute;
+        right: 20px;
+        bottom: 56px;
+        left: 20px;
+        padding: 10px 14px;
+        border-radius: 9px;
+        background: $fg;
+        color: #111;
+        font-weight: 500;
+        text-align: center;
+
+        &:empty {
+            display: none;
+        }
+    }
+
+    // --- search links -------------------------------------------------------
 
     .its-links {
         display: flex;
         flex-wrap: wrap;
-        align-items: center;
-        gap: 6px;
-        margin-bottom: 10px;
-        padding-bottom: 10px;
-        border-bottom: 1px solid $panel-border;
-    }
-
-    .its-links-label {
-        margin-right: 4px;
-        color: $panel-muted;
-        font-weight: 600;
-    }
-
-    .its-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        padding: 3px 10px;
-        border: 1px solid $panel-border;
-        border-radius: 999px;
-        background: $panel-chip;
-        font-size: 12px;
-        white-space: nowrap;
-
-        img {
-            width: 14px;
-            height: 14px;
-        }
-
-        &:hover {
-            border-color: $accent;
-            background: rgba(245, 197, 24, 0.16);
-            text-decoration: none;
-        }
-    }
-
-    // --- status strip -------------------------------------------------------
-    .its-status {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-        margin-bottom: 10px;
-        font-size: 12px;
-        color: $panel-muted;
+        gap: 4px 14px;
+        padding: 10px 20px;
+        border-top: 1px solid $line;
+        color: $muted;
+        font-size: 13px;
 
         &:empty {
             display: none;
         }
 
-        &[data-tone="error"] {
-            color: $peers;
+        a:hover {
+            text-decoration: underline;
         }
-
-        // Spinner only while revalidating, so a settled panel is visually quiet.
-        &[data-tone="updating"]::before {
-            content: "";
-            width: 11px;
-            height: 11px;
-            border: 2px solid rgba(245, 197, 24, 0.28);
-            border-top-color: $accent;
-            border-radius: 50%;
-            animation: its-spin 0.7s linear infinite;
-            flex: none;
-        }
-
-        &[data-tone="fresh"]::before {
-            content: "";
-            width: 6px;
-            height: 6px;
-            border-radius: 50%;
-            background: $seeds;
-            flex: none;
-        }
-    }
-
-    // --- season picker ------------------------------------------------------
-    .its-season-picker {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 10px;
-        margin-bottom: 10px;
-        padding: 9px 11px;
-        border: 1px solid $panel-border;
-        border-radius: 7px;
-        background: $panel-chip;
-    }
-
-    .its-season-label {
-        font-size: 11px;
-        font-weight: 600;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
-        color: $panel-muted;
-    }
-
-    .its-select-wrap {
-        position: relative;
-        display: inline-flex;
-
-        // Custom chevron; the native one is unstyleable and clashes with the panel.
-        &::after {
-            content: "";
-            position: absolute;
-            top: 50%;
-            right: 11px;
-            width: 6px;
-            height: 6px;
-            border-right: 2px solid $panel-muted;
-            border-bottom: 2px solid $panel-muted;
-            transform: translateY(-70%) rotate(45deg);
-            pointer-events: none;
-        }
-    }
-
-    .its-season-select {
-        appearance: none;
-        min-width: 170px;
-        padding: 6px 30px 6px 11px;
-        border: 1px solid $panel-border;
-        border-radius: 6px;
-        background: $panel-bg;
-        color: $panel-fg;
-        font: inherit;
-        font-size: 13px;
-        line-height: 1.3;
-        cursor: pointer;
-
-        &:hover {
-            border-color: $accent;
-        }
-
-        &:focus-visible {
-            outline: 2px solid rgba(245, 197, 24, 0.45);
-            outline-offset: 1px;
-        }
-
-        option {
-            background: $panel-bg;
-            color: $panel-fg;
-        }
-    }
-
-    .its-season-jump {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-    }
-
-    .its-season-jump-input {
-        width: 52px;
-        padding: 6px 8px;
-        border: 1px solid $panel-border;
-        border-radius: 6px;
-        background: $panel-bg;
-        color: $panel-fg;
-        font: inherit;
-        font-size: 13px;
-
-        &:focus-visible {
-            border-color: $accent;
-            outline: 2px solid rgba(245, 197, 24, 0.45);
-            outline-offset: 1px;
-        }
-    }
-
-    .its-season-jump button {
-        padding: 6px 11px;
-        border: 1px solid $panel-border;
-        border-radius: 6px;
-        background: $panel-chip;
-        color: $panel-fg;
-        font: inherit;
-        font-size: 12px;
-        font-weight: 600;
-        cursor: pointer;
-
-        &:hover {
-            border-color: $accent;
-            background: rgba(245, 197, 24, 0.16);
-        }
-    }
-
-    .its-total {
-        margin-left: auto;
-        font-size: 12px;
-        color: $panel-muted;
-    }
-
-    // Marker beside a quality we could not parse; the release name lives in
-    // its title attribute.
-    .its-empty-season td {
-        padding: 14px 8px;
-        color: $panel-muted;
-        font-style: italic;
-    }
-
-    .its-info {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 14px;
-        height: 14px;
-        margin-left: 6px;
-        border: 1px solid $panel-muted;
-        border-radius: 50%;
-        color: $panel-muted;
-        font-size: 9px;
-        font-style: italic;
-        font-weight: 700;
-        font-family: Georgia, "Times New Roman", serif;
-        line-height: 1;
-        cursor: help;
-        vertical-align: middle;
-        user-select: none;
-
-        &:hover,
-        &:focus-visible {
-            border-color: $accent;
-            color: $accent;
-        }
-
-        &:focus-visible {
-            outline: 2px solid rgba(245, 197, 24, 0.45);
-            outline-offset: 1px;
-        }
-    }
-
-    .its-movies .its-quality {
-        white-space: nowrap;
-    }
-
-    .its-packs {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 7px;
-        margin-bottom: 10px;
-        padding: 9px 11px;
-        border: 1px dashed $panel-border;
-        border-radius: 7px;
-
-        &[data-state="loading"] {
-            opacity: 0.7;
-        }
-    }
-
-    .its-packs-label {
-        font-size: 11px;
-        font-weight: 600;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
-        color: $accent;
-    }
-
-    .its-packs-note {
-        font-size: 12px;
-        color: $panel-muted;
-    }
-
-    .its-src {
-        font-weight: 400;
-        font-size: 11px;
-        color: $panel-muted;
-    }
-
-    .its-table {
-        width: 100%;
-        border-collapse: collapse;
-        background: transparent;
-        color: $panel-fg;
-
-        th,
-        td {
-            padding: 5px 8px;
-            border: 0;
-            background: transparent;
-            color: inherit;
-            text-align: left;
-            vertical-align: middle;
-        }
-
-        // Release names are often one long dotted word that would push the
-        // download buttons out of the panel.
-        &:not(.its-movies) td:nth-child(2) {
-            overflow-wrap: anywhere;
-        }
-
-        thead th,
-        .its-subhead th {
-            color: $panel-muted;
-            font-size: 11px;
-            font-weight: 600;
-            letter-spacing: 0.04em;
-            text-transform: uppercase;
-            border-bottom: 1px solid $panel-border;
-        }
-
-        .its-season th {
-            padding-top: 14px;
-            color: $accent;
-            font-size: 13px;
-            letter-spacing: normal;
-            text-transform: none;
-            border-bottom: 0;
-        }
-
-        tbody tr:hover {
-            background: $panel-row-hover;
-        }
-    }
-
-    .its-magnet {
-        width: 13px;
-        height: 13px;
-        vertical-align: middle;
-        flex: none;
-    }
-
-    // Magnet links read as buttons rather than a bare 13px icon, which was
-    // effectively invisible against the panel.
-    .its-button {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 4px 10px;
-        border: 1px solid $panel-border;
-        border-radius: 6px;
-        background: $panel-chip;
-        font-size: 12px;
-        font-weight: 600;
-        line-height: 1.4;
-        white-space: nowrap;
-
-        &:hover {
-            border-color: $accent;
-            background: rgba(245, 197, 24, 0.16);
-            text-decoration: none;
-        }
-
-        &:focus-visible {
-            outline: 2px solid rgba(245, 197, 24, 0.45);
-            outline-offset: 1px;
-        }
-    }
-
-    .its-movies {
-        .its-quality {
-            font-weight: 600;
-            color: $panel-fg;
-        }
-
-        .its-source {
-            color: $panel-muted;
-        }
-
-        .its-download {
-            text-align: right;
-        }
-    }
-
-    .its-qualities {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-    }
-
-    .its-seeds {
-        color: $seeds;
-        font-weight: 600;
-    }
-
-    .its-peers {
-        color: $peers;
     }
 }
 
-@keyframes its-spin {
-    to {
-        transform: rotate(360deg);
+// Too narrow for a panel beside the page: it comes up from below instead.
+@media (width <= 720px) {
+    #imdb-torrent-search-panel.its-drawer {
+        top: auto;
+        left: 0;
+        width: auto;
+        height: 78vh;
+        border-width: 1px 0 0;
+        border-radius: 16px 16px 0 0;
+        box-shadow: 0 -18px 50px rgb(0 0 0 / 65%);
+    }
+}
+
+@keyframes its-slide-in {
+    from {
+        opacity: 0;
+        transform: translateX(40px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #imdb-torrent-search-panel.its-drawer {
+        animation: none;
     }
 }

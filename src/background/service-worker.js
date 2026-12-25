@@ -1,9 +1,9 @@
-import { MESSAGE_TYPES, ok, fail } from "../shared/messages.js";
+import { MESSAGE_TYPES, OPEN_SETTINGS, ok, fail } from "../shared/messages.js";
 import { fetchMovieTorrents } from "./providers/movies.js";
 import { fetchSeriesTorrents } from "./providers/series.js";
 import { fetchEpisodeTorrents, fetchSeasonPacks } from "./providers/torrentio.js";
 import { cacheKey, isStale, readCache, writeCache } from "./cache.js";
-import { MOVIE_PER_QUALITY, limitPerEpisode, limitPerQuality } from "../shared/limits.js";
+import { MOVIE_STORED_PER_QUALITY, limitPerEpisode, limitPerQuality } from "../shared/limits.js";
 import logger from "../shared/logger.js";
 import "./diagnostics.js";
 
@@ -14,23 +14,23 @@ import "./diagnostics.js";
  */
 const inFlight = new Map();
 
-/** Every lookup as { data, seasons?, partial? }, cut down to what the page can
+/** Every lookup as { data, partial?, ... }, cut down to what the page can
  *  show: a popular title has hundreds of near-identical releases, and storing
  *  them all filled the storage quota with a single series. */
-async function fetchFor(type, imdbID, season, episodeCount, onFailure) {
+async function fetchFor({ type, imdbID, season, episodeCount, have }, onFailure) {
     if (type === MESSAGE_TYPES.SERIES) {
         const result = await fetchSeriesTorrents(imdbID, { onFailure });
         return { ...result, data: limitPerEpisode(result.data) };
     }
     if (type === MESSAGE_TYPES.EPISODES) {
         let partial = false;
-        const data = await fetchEpisodeTorrents(imdbID, season, { onPartial: () => (partial = true) });
-        return { data: limitPerEpisode(data), partial };
+        const result = await fetchEpisodeTorrents(imdbID, season, { have, onPartial: () => (partial = true) });
+        return { ...result, data: limitPerEpisode(result.data), partial };
     }
     if (type === MESSAGE_TYPES.SEASON) {
         return { data: limitPerQuality(await fetchSeasonPacks(imdbID, season, { episodeCount }), 1) };
     }
-    return { data: limitPerQuality(await fetchMovieTorrents(imdbID, { onFailure }), MOVIE_PER_QUALITY) };
+    return { data: limitPerQuality(await fetchMovieTorrents(imdbID, { onFailure }), MOVIE_STORED_PER_QUALITY) };
 }
 
 /**
@@ -38,31 +38,43 @@ async function fetchFor(type, imdbID, season, episodeCount, onFailure) {
  * down is the real answer, so they are never cached, and they must not replace
  * results we already have.
  */
-async function fetchAndCache(type, imdbID, key, season, episodeCount) {
+async function fetchAndCache(lookup, key) {
     let sourceFailed = false;
-    const { data, seasons, partial } = await fetchFor(type, imdbID, season, episodeCount, () => {
+    const { data, partial, ...extra } = await fetchFor(lookup, () => {
         sourceFailed = true;
     });
 
     if (partial || (data.length === 0 && sourceFailed)) {
         const previous = await readCache(key);
         if (previous?.data.length > 0) throw new Error("a torrent source is unavailable");
-        if (partial || !seasons?.length) return { data, seasons, partial, fetchedAt: Date.now() };
+        if (partial || !extra.seasons?.length) return { ...extra, data, partial, fetchedAt: Date.now() };
     }
-    return writeCache(key, data, undefined, seasons && { seasons });
+    return writeCache(key, data, undefined, extra);
 }
 
-function revalidate(type, imdbID, key, season, episodeCount) {
+function revalidate(lookup, key) {
     const existing = inFlight.get(key);
     if (existing) return existing;
 
-    const promise = fetchAndCache(type, imdbID, key, season, episodeCount).finally(() => inFlight.delete(key));
+    const promise = fetchAndCache(lookup, key).finally(() => inFlight.delete(key));
 
     inFlight.set(key, promise);
     return promise;
 }
 
+/** The popup under the toolbar icon where Chrome allows it (127 and up), or the
+ *  same page in a tab. */
+async function openSettings() {
+    try {
+        await chrome.action.openPopup();
+    } catch {
+        await chrome.runtime.openOptionsPage();
+    }
+    return null;
+}
+
 async function handle(request) {
+    if (request?.type === OPEN_SETTINGS) return openSettings();
     if (!request || typeof request.imdbID !== "string") {
         throw new Error("Malformed request: missing imdbID");
     }
@@ -83,12 +95,16 @@ async function handle(request) {
     let scope = imdbID;
     if (perSeason) scope += `:${season}`;
     if (type === MESSAGE_TYPES.SEASON) scope += `:${episodeCount ?? 0}`;
+    // Only episodes the page does not have are looked up, so they are too.
+    const have = Array.isArray(request.have) ? request.have.filter(Number.isInteger) : [];
+    if (type === MESSAGE_TYPES.EPISODES) scope += `:${have.join(",")}`;
     const key = cacheKey(type, scope);
+    const lookup = { type, imdbID, season, episodeCount, have };
 
     // Explicit refresh: the caller is already showing stale data and is willing
     // to wait for the network.
     if (request.revalidate) {
-        const entry = await revalidate(type, imdbID, key, season, episodeCount);
+        const entry = await revalidate(lookup, key);
         return { ...entry, stale: false };
     }
 
@@ -98,12 +114,12 @@ async function handle(request) {
 
         // Start the refresh now rather than after the caller's round trip; the
         // caller's follow-up request will join this same promise.
-        if (stale) revalidate(type, imdbID, key, season, episodeCount).catch(logger.error);
+        if (stale) revalidate(lookup, key).catch(logger.error);
 
         return { ...cached, stale };
     }
 
-    const entry = await revalidate(type, imdbID, key, season, episodeCount);
+    const entry = await revalidate(lookup, key);
     return { ...entry, stale: false };
 }
 
