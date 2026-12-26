@@ -1,22 +1,14 @@
-# Chrome Web Store assets
+# Store assets
 
-Generated for v2.0.0, so the screenshots show the old results table and need retaking for the side panel. All are 24-bit PNG with no alpha channel, as the store
-requires.
+Taken from the side panel redesign. All are 24-bit PNG with no alpha channel, as the Chrome Web Store requires.
 
-| File                               | Size     | Slot                                          |
-| ---------------------------------- | -------- | --------------------------------------------- |
-| `screenshot-1-movie-1280x800.png`  | 1280×800 | Screenshot 1 — movie results                  |
-| `screenshot-2-series-1280x800.png` | 1280×800 | Screenshot 2 — season picker, packs, episodes |
-| `promo-small-440x280.png`          | 440×280  | Small promo tile                              |
-| `promo-marquee-1400x560.png`       | 1400×560 | Marquee promo tile                            |
+| File                                 | Size     | Slot                                      |
+| ------------------------------------ | -------- | ----------------------------------------- |
+| `screenshot-1-movie-1280x800.png`    | 1280×800 | Screenshot 1 — film results               |
+| `screenshot-2-series-1280x800.png`   | 1280×800 | Screenshot 2 — whole season and episodes  |
+| `screenshot-3-inline-1280x800.png`   | 1280×800 | Screenshot 3 — results opened in the page |
+| `screenshot-4-settings-1280x800.png` | 1280×800 | Screenshot 4 — settings and search sites  |
+| `promo-small-440x280.png`            | 440×280  | Small promo tile (unchanged since v2.0.0) |
+| `promo-marquee-1400x560.png`         | 1400×560 | Marquee promo tile                        |
 
-The screenshots are cropped from real IMDb pages. The crop starts below the
-IMDb navigation bar so the signed-in username never appears, and the panel is
-padded with the page's own background (`#1f1f1f`) rather than stretched, so
-nothing is sliced mid-word.
-
-The raw captures are deliberately not committed: they include the signed-in
-account name in the nav bar.
-
-The promo tiles are branded rather than screenshots — a results table is
-illegible at 440×280.
+The panel and settings are the real extension with live results. The page behind the panel is a plain stand-in with drawn artwork, not IMDb, so no poster, photo or signed-in account name appears. The saved-results count in the settings screenshot is sample text.
